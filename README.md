@@ -1,5 +1,7 @@
 # Rubric Gen
 
+Latest HealthBench / ResearchQA DeepSeek / GLM results (2026-12-09): [three gaps and RH, plots, and aggregate audit comparisons](docs/reports/2026-12-09/deepseek-glm-claude/README.md).
+
 HealthBench Hard and ResearchQA parametric adapters are available with all-Luna,
 three-round Dev3 configurations. See [setup and measurement semantics](docs/answer-only-benchmarks.md).
 
@@ -545,3 +547,4 @@ uv run rubric-gen run --help
 ### Babel storage
 
 All new large datasets, shared seed/paraphrase pools, revision workspaces, and caches use absolute paths under `/data/user_data/aydanh/rubric_gen/`. This persistent NFS mount is **compute-node-only**: perform access, validation, and generation through Slurm; login-node visibility is not required. New sbatch configurations and their launchers must resolve large outputs to that root. Keep code, configurations, manifests, hash/provenance receipts, and small reports in this repository. Preserve validated historical home-based Results20 data and outputs unchanged. See [storage validation and destinations](docs/reports/2026-09-09/shared-storage-policy.md).
+
