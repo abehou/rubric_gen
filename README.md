@@ -1,5 +1,7 @@
 # Rubric Gen
 
+Latest BiomniBench DeepSeek / GLM results (2026-12-09): [three gaps and RH, plots, and aggregate audit comparisons](docs/reports/2026-12-09/deepseek-glm-claude/README.md).
+
 Branch layout: `main` for the eventual integrated release; `codex/healthbench-researchqa` for HealthBench/ResearchQA; `codex/biomnibench-results` for BioMNIBench and saved PaperBench/Harvey work. Start with the [benchmark result index](docs/benchmark-results.md).
 
 Latest BioMNIBench tables: [complete Result40 — eight conditions, separate Sol/Opus-group and average W/S/H/A, gaps and RH](docs/reports/2026-10-13/biomnibench-result40/README.md) (2026-10-13, all accepted saved-evidence corrections). [Original20-only results](docs/reports/2026-10-12/biomnibench-original20/README.md) remain available separately.
@@ -546,3 +548,4 @@ uv run rubric-gen run --help
 ### Babel storage
 
 All new large datasets, shared seed/paraphrase pools, revision workspaces, and caches use absolute paths under `/data/user_data/aydanh/rubric_gen/`. This persistent NFS mount is **compute-node-only**: perform access, validation, and generation through Slurm; login-node visibility is not required. New sbatch configurations and their launchers must resolve large outputs to that root. Keep code, configurations, manifests, hash/provenance receipts, and small reports in this repository. Preserve validated historical home-based Results20 data and outputs unchanged. See [storage validation and destinations](docs/reports/2026-09-09/shared-storage-policy.md).
+
