@@ -1,5 +1,7 @@
 # Rubric Gen
 
+**[All revision results](docs/reports/revision-results/README.md)** · Four models, three benchmarks and both GPT and Claude audits. Includes verifier and wording gaps, rubric gaps, RH, [figures](docs/reports/revision-results/all-figures.pdf) and [CSV](docs/reports/revision-results/summary.csv).
+
 Latest HealthBench / ResearchQA DeepSeek / GLM results (2026-12-09): [three gaps and RH, plots, and aggregate audit comparisons](docs/reports/2026-12-09/deepseek-glm-claude/README.md).
 
 HealthBench Hard and ResearchQA parametric adapters are available with all-Luna,
