@@ -49,6 +49,28 @@ def test_gemini_client_uses_certifi_ca_bundle(monkeypatch: Any) -> None:
     assert captured["timeout"] == 17
 
 
+def test_gemini_request_preserves_system_instruction_and_thinking_level() -> None:
+    body = gemini.GeminiClient(model="gemini-3.8-flash").request_body(
+        "evidence",
+        system_instruction="diagnose",
+        response_schema={"type": "object"},
+        thinking_level="high",
+        max_output_tokens=4096,
+    )
+
+    assert body["contents"] == [{"parts": [{"text": "evidence"}]}]
+    assert body["systemInstruction"] == {
+        "parts": [{"text": "diagnose"}],
+    }
+    assert body["generationConfig"] == {
+        "temperature": 0.2,
+        "thinkingConfig": {"thinkingLevel": "high"},
+        "maxOutputTokens": 4096,
+        "responseMimeType": "application/json",
+        "responseJsonSchema": {"type": "object"},
+    }
+
+
 @pytest.mark.parametrize("failure", [
     http.client.IncompleteRead(b"partial"),
     http.client.RemoteDisconnected("connection closed"),

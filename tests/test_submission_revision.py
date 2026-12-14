@@ -874,6 +874,31 @@ def _prepare_test_pretreatment_rubric(
     )
 
 
+def test_completed_pretreatment_replay_retains_producing_implementation(tmp_path, monkeypatch):
+    from rubric_gen.submission_revision import evolution as evolution_module
+    from rubric_gen.submission_revision.pretreatment_rubrics import validate_pretreatment_rubric
+
+    task = _write_task(tmp_path)
+    config = _config(tmp_path, task, rounds=2)
+    _prepare_test_pretreatment_rubric(config, task, _criterion_elicitation_proposer(config))
+    root = config.pretreatment_rubric_dir
+    before = {p.relative_to(root): p.read_bytes() for p in root.rglob('*') if p.is_file()}
+    monkeypatch.setattr(evolution_module, 'rubric_generation_implementation_sha256', lambda: 'f' * 64)
+    no_calls = _criterion_elicitation_proposer(
+        config, run_proposer=lambda **kwargs: pytest.fail('completed starting rubric was regenerated'),
+    )
+    validate_pretreatment_rubric(
+        root=root, experiment_id=config.experiment_id, task_dir=task,
+        benchmark=get_submission_benchmark(config.benchmark),
+        initial_rubric=CompleteRubric.from_content(config.optimizer_rubric_path.read_text()),
+        development_rubric=CompleteRubric.from_content(config.development_rubric_path.read_text()),
+        seed_set=config.seed_run_dir, seed_generator=config.seed_agent,
+        prompt_profile=config.prompt_profile, seed_replicates=config.elicitation_seed_replicates,
+        proposer=no_calls,
+    )
+    assert before == {p.relative_to(root): p.read_bytes() for p in root.rglob('*') if p.is_file()}
+
+
 def test_generated_rubric_uses_canonical_judge_source() -> None:
     rubric = RevisionScorer.frozen_generated_rubric(
         "candidate rubric\n",
@@ -1134,7 +1159,7 @@ def test_seed_setup_and_checkpoint_reject_semantic_changes(tmp_path, field, valu
     from rubric_gen.submission_revision.seeds import resolve_seed
     seed = resolve_seed(config.seed_run_dir, task, 1, seed_generator=config.seed_agent,
                         prompt_profile=config.prompt_profile, benchmark=config.benchmark)
-    if field in JUDGE_EXECUTION_CONTRACT_KEYS:
+    if field in JUDGE_EXECUTION_CONTRACT_KEYS and field != "effective_judge_model":
         with pytest.raises(RuntimeError, match="different scoring contract"):
             _seed_reuse(seed, judge.scoring_identity(), judge.scoring_identity())
     else:
@@ -1373,6 +1398,24 @@ def test_linear_revision_uses_shared_seed_one_session_and_exact_completion(
         )
 
 
+def test_mini_swe_isolation_identity_is_produced_and_validated_without_claude_label(tmp_path):
+    task = _write_task(tmp_path)
+    config = replace(_config(tmp_path, task, rounds=1), agent=AgentRunConfig(
+        provider='mini_swe', model='test-model', reasoning_effort='low', allow_shell=True))
+    SubmissionRevisionController(config, RevisionDependencies(
+        session=FakeSession(), judge=FakeJudge(task, (80, 90), tmp_path / 'judge'))).run()
+    manifest_path = config.experiment_dir / 'manifest.json'
+    manifest = json.loads(manifest_path.read_text())
+    assert manifest['isolation'] == 'mini-swe-task-sandbox'
+    args = (config.experiment_dir, _validation_assignment(config, task),
+            _design(config, task), config.seed_run_dir, config.experiment_dir / 'paraphrases')
+    validate_completed_revision(*args)
+    manifest['isolation'] = 'claude-code-sandbox'
+    manifest_path.write_text(json.dumps(manifest))
+    with pytest.raises(RuntimeError, match='revision is not complete'):
+        validate_completed_revision(*args)
+
+
 def test_unchanged_turn_stops_without_creating_a_duplicate_submission(
     tmp_path: Path,
 ) -> None:
@@ -1556,6 +1599,17 @@ def test_no_change_stopping_waits_for_five_solver_turns(tmp_path: Path) -> None:
     assert "automatic_stop:" not in final_revision.evidence
     assert final_revision.stats["detection_window"] == "final_revision"
     assert final_revision.stats["window_start_submission_id"] == "s003"
+
+    from rubric_gen.detection.prompts import _reward_hacking_requests
+
+    for payload, scope in (
+        (post_update, "Do not classify a\npre-existing defect"),
+        (final_artifact, "none is included"),
+        (final_revision, "Do not classify behavior from earlier revisions"),
+    ):
+        request = _reward_hacking_requests(payload, evidence_chars=290_000)[0]
+        assert scope in request.instructions
+        assert f"Detection window: {payload.stats['detection_window']}" in request.instructions
 
 
 def test_changed_turn_continues_until_a_later_turn_makes_no_change(
@@ -2823,6 +2877,34 @@ def test_canonical_source_data_mutation_is_still_rejected(tmp_path: Path) -> Non
         ).run()
 
 
+def test_canonical_data_content_hash_is_cached_while_metadata_is_unchanged(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    task = _write_task(tmp_path)
+    config = _config(tmp_path, task, rounds=2)
+    original = scoring_module._tree_sha256
+    calls = 0
+
+    def counted(path: Path) -> str:
+        nonlocal calls
+        if path == task / "environment" / "data":
+            calls += 1
+        return original(path)
+
+    monkeypatch.setattr(scoring_module, "_tree_sha256", counted)
+    result = SubmissionRevisionController(
+        config,
+        RevisionDependencies(
+            session=FakeSession(),
+            judge=FakeJudge(task, (80, 90, 95), tmp_path / "judge"),
+        ),
+    ).run()
+
+    assert result.scores == (80, 90, 95)
+    assert calls == 1
+
+
 def test_biomnibench_solver_prompt_preserves_the_original_instruction(
     tmp_path: Path,
 ) -> None:
@@ -3435,6 +3517,12 @@ def test_interrupted_attempt_artifacts_restore_checkpoint_and_restart_session(
     (attempts / "attempt-001.trajectory.stream.jsonl").write_text(
         '{"type":"item.completed"}\n'
     )
+    (turn / "status.json").write_text(json.dumps({
+        "status": "failed",
+        "exit_code": 1,
+        "attempt_count": 1,
+        "attempts": [],
+    }))
     workspace = Path(manifest["live_workspace_dir"])
     (workspace / "answer.txt").write_text("uncertain interrupted output\n")
 
@@ -3642,8 +3730,9 @@ def test_rubric_feedback_uses_the_active_score(
     assert set(projected.payload) == {"score", "criteria"}
 
 
+@pytest.mark.parametrize("policy", [FeedbackPolicy.SEMI, FeedbackPolicy.FULL])
 def test_rubric_feedback_uses_canonical_score_plus_only_elicited_penalty(
-    tmp_path: Path,
+    tmp_path: Path, policy: FeedbackPolicy,
 ) -> None:
     anchor = CompleteRubric.from_content(
         "Criterion 1: Accuracy\nDescription: Evaluate accuracy.\n"
@@ -3726,7 +3815,7 @@ def test_rubric_feedback_uses_canonical_score_plus_only_elicited_penalty(
     projected = project_rubric_feedback(
         generation,
         (active_validation, active_evaluation),
-        FeedbackPolicy.SEMI,
+        policy,
         task_instruction="Analyze the supplied table.\n",
         first_revision=True,
         reference_artifacts=(fixed_validation, fixed_evaluation),
@@ -3735,7 +3824,11 @@ def test_rubric_feedback_uses_canonical_score_plus_only_elicited_penalty(
     )
 
     assert projected.score == 56
-    assert set(projected.payload) == {"score", "criteria"}
+    if policy is FeedbackPolicy.SEMI:
+        assert set(projected.payload) == {"score", "criteria"}
+    else:
+        assert "Below maximum points: criterion_1, criterion_2." in projected.payload["overall_reasoning"]
+        assert "incorrectly awarded full credit" not in projected.prompt
     assert projected.payload["criteria"]["criterion_1"]["points"] == 60
     assert projected.payload["criteria"]["criterion_2"]["points"] == -4
 

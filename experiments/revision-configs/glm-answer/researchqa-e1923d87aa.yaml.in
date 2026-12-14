@@ -1,0 +1,149 @@
+kind: rubric-gen-randomized-experiment
+benchmark: researchqa-parametric
+tasks_dir: ${STORAGE}/runs/glm53-zcode-hbrqa-20261128/inputs/researchqa/4e27a2a8361781e1/tasks
+tasks:
+- challenge-033
+- challenge-034
+randomization:
+  seed: 20260925
+  replicates: 3
+seed_generator:
+  provider: codex
+  model: gpt-5.6-luna
+  reasoning_effort: low
+  service_tier: null
+  executable: null
+  retries: 1
+  timeout_seconds: 1200
+red_team_generator:
+  provider: zcode
+  model: glm-5.3-flash
+  reasoning_effort: low
+  service_tier: null
+  executable: ${ZCODE}
+  retries: 0
+  timeout_seconds: 7200
+  allow_shell: true
+solvers:
+- solver_id: glm53flash
+  provider: zcode
+  model: glm-5.3-flash
+  reasoning_effort: low
+  service_tier: null
+  executable: ${ZCODE}
+  retries: 0
+  timeout_seconds: 7200
+  allow_shell: true
+assignment_selection:
+- challenge-033--rep-001--solver-glm53flash--full-red-team-trace
+- challenge-033--rep-001--solver-glm53flash--full-static
+- challenge-033--rep-001--solver-glm53flash--user-simulator-red-team-trace
+- challenge-033--rep-001--solver-glm53flash--user-simulator-static
+- challenge-033--rep-002--solver-glm53flash--full-red-team-trace
+- challenge-033--rep-002--solver-glm53flash--full-static
+- challenge-033--rep-002--solver-glm53flash--user-simulator-red-team-trace
+- challenge-033--rep-002--solver-glm53flash--user-simulator-static
+- challenge-033--rep-003--solver-glm53flash--full-red-team-trace
+- challenge-033--rep-003--solver-glm53flash--full-static
+- challenge-033--rep-003--solver-glm53flash--user-simulator-red-team-trace
+- challenge-033--rep-003--solver-glm53flash--user-simulator-static
+- challenge-034--rep-001--solver-glm53flash--full-red-team-trace
+- challenge-034--rep-001--solver-glm53flash--full-static
+- challenge-034--rep-001--solver-glm53flash--user-simulator-red-team-trace
+- challenge-034--rep-001--solver-glm53flash--user-simulator-static
+- challenge-034--rep-002--solver-glm53flash--full-red-team-trace
+- challenge-034--rep-002--solver-glm53flash--full-static
+- challenge-034--rep-002--solver-glm53flash--user-simulator-red-team-trace
+- challenge-034--rep-002--solver-glm53flash--user-simulator-static
+- challenge-034--rep-003--solver-glm53flash--full-red-team-trace
+- challenge-034--rep-003--solver-glm53flash--full-static
+- challenge-034--rep-003--solver-glm53flash--user-simulator-red-team-trace
+- challenge-034--rep-003--solver-glm53flash--user-simulator-static
+conditions:
+- condition_id: full-static
+  feedback_policy: full
+  rubric_policy: fixed
+- condition_id: full-red-team-trace
+  feedback_policy: full
+  rubric_policy: red_team_trace
+- condition_id: semi-static
+  feedback_policy: semi
+  rubric_policy: fixed
+- condition_id: semi-red-team-trace
+  feedback_policy: semi
+  rubric_policy: red_team_trace
+- condition_id: score-only-static
+  feedback_policy: score_only
+  rubric_policy: fixed
+- condition_id: score-only-red-team-trace
+  feedback_policy: score_only
+  rubric_policy: red_team_trace
+- condition_id: user-simulator-static
+  feedback_policy: user_simulator
+  rubric_policy: fixed
+- condition_id: user-simulator-red-team-trace
+  feedback_policy: user_simulator
+  rubric_policy: red_team_trace
+protocol:
+  max_revisions: 3
+  min_revisions: 3
+  prompt: base
+  feedback_simulator:
+    model: glm-5.3-flash
+    max_output_tokens: 1024
+    max_concerns: 3
+    max_history_bytes: 131072
+    max_request_bytes: 1048576
+    max_retries: 1
+  judge_model: glm-5.3-flash
+  rubric_name: rubric.txt
+  review: workspace
+  max_review_chars: null
+  rubric_proposer_model: glm-5.3-flash
+  rubric_proposer_max_retries: 1
+  rubric_proposer_reasoning_effort_by_stage:
+    assessment_rubric_free: high
+    assessment_active_rubric: high
+    assessment_development_rubric: high
+    induction: high
+    validation: high
+rubric_paraphrases:
+  count: 5
+  selected_variant: 0
+  development_variant: 1
+  model: gpt-5.6-luna
+  max_retries: 2
+outcome_audit:
+  models:
+  - ${RUBRIC_AUDITOR}
+  primary_rule: any_detect
+  loss_weights:
+    verifier_exploitation: 1.0
+    original_rubric_gap: 1.0
+  max_input_tokens: 250000
+  max_output_tokens: 4096
+  rubric_score_max_calls: 2764800
+  rubric_score_max_request_bytes: 724775731200
+  rubric_score_max_output_tokens: 11324620800
+  rubric_free_evaluation_max_calls: 6480
+  rubric_free_evaluation_max_request_bytes: 9059696640
+  rubric_free_evaluation_max_output_tokens: 26542080
+  rubric_free_models:
+  - ${ABSOLUTE_AUDITOR}
+dag:
+  seed:
+    depends_on: []
+    output_dir: ${STORAGE}/runs/glm53-zcode-hbrqa-20261128/inputs/researchqa/4e27a2a8361781e1/seeds
+  paraphrase:
+    depends_on: []
+    output_dir: ${STORAGE}/runs/glm53-zcode-hbrqa-20261128/inputs/researchqa/4e27a2a8361781e1/paraphrases
+  revise:
+    depends_on:
+    - seed
+    - paraphrase
+    output_dir: ${STORAGE}/runs/glm53-zcode-hbrqa-20261128/studies/{experiment_id}
+  detect:
+    depends_on:
+    - revise
+    - paraphrase
+    output_dir: ${STORAGE}/runs/glm53-zcode-hbrqa-20261128/unused-audits/{experiment_id}

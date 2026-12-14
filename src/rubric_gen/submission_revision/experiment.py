@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from rubric_gen.runtime.agents.models import AgentRunConfig
+from rubric_gen.runtime.agents.models import AgentRunConfig, ModelProviderConfig
 from rubric_gen.runtime.agents.adapters import AgentAdapterRegistry
 from rubric_gen.runtime.yaml import load_yaml_strict
 from rubric_gen.submission_revision.prompts import PromptProfile
@@ -25,6 +25,7 @@ from rubric_gen.artifacts.hashing import sha256_text
 from rubric_gen.submission_revision.assignments import ExperimentAssignment
 from rubric_gen.submission_revision.detection_windows import (
     MINIMUM_POST_UPDATE_REVISIONS,
+    configured_detection_windows,
 )
 from rubric_gen.submission_revision.paraphrase_protocol import (
     SELECTED_NEUTRAL_HELDOUT_RIGOROUS,
@@ -144,14 +145,22 @@ class Experiment:
         *,
         quiet: bool = False,
     ) -> AgentRunConfig:
-        return _agent_run_config(self.payload["seed_generator"], quiet=quiet)
+        return _agent_run_config(
+            self.payload["seed_generator"],
+            model_providers=self.payload.get("model_providers", {}),
+            quiet=quiet,
+        )
 
     def red_team_agent_config(
         self,
         *,
         quiet: bool = False,
     ) -> AgentRunConfig:
-        return _agent_run_config(self.payload["red_team_generator"], quiet=quiet)
+        return _agent_run_config(
+            self.payload["red_team_generator"],
+            model_providers=self.payload.get("model_providers", {}),
+            quiet=quiet,
+        )
 
     def solver_config(
         self,
@@ -167,7 +176,25 @@ class Experiment:
             raise ValueError(f"unknown solver: {solver_id}")
         value = dict(matches[0])
         value.pop("solver_id")
-        return _agent_run_config(value, quiet=quiet)
+        return _agent_run_config(
+            value,
+            model_providers=self.payload.get("model_providers", {}),
+            quiet=quiet,
+        )
+
+    def model_provider_config(self, provider_id: str | None) -> ModelProviderConfig | None:
+        """Resolve one optional custom provider without credential material."""
+
+        if provider_id is None:
+            return None
+        providers = self.payload.get("model_providers", {})
+        if not isinstance(providers, dict) or provider_id not in providers:
+            raise ValueError(f"unknown model provider: {provider_id}")
+        return _model_provider_config(provider_id, providers[provider_id])
+
+    def rubric_proposer_provider_config(self) -> ModelProviderConfig | None:
+        value = self.protocol.get("rubric_proposer_provider")
+        return self.model_provider_config(value if isinstance(value, str) else None)
 
     def feedback_simulator_config(
         self,
@@ -189,7 +216,12 @@ class Experiment:
         )
 
 
-def _agent_run_config(value: object, *, quiet: bool) -> AgentRunConfig:
+def _agent_run_config(
+    value: object,
+    *,
+    model_providers: object,
+    quiet: bool,
+) -> AgentRunConfig:
     if not isinstance(value, dict):
         raise ValueError("agent configuration must be a mapping")
     provider = value["provider"]
@@ -198,13 +230,41 @@ def _agent_run_config(value: object, *, quiet: bool) -> AgentRunConfig:
     return AgentRunConfig(
         provider=provider,
         model=model,
+        model_provider=(
+            _model_provider_config(
+                str(value["model_provider"]),
+                model_providers[str(value["model_provider"])],
+            )
+            if value.get("model_provider") is not None
+            and isinstance(model_providers, dict)
+            and value["model_provider"] in model_providers
+            else None
+        ),
         reasoning_effort=_optional_string(value.get("reasoning_effort")),
         service_tier=_optional_string(value.get("service_tier")),
         executable=_optional_string(value.get("executable")),
         retries=value["retries"],
         timeout_seconds=value["timeout_seconds"],
+        allow_shell=value.get("allow_shell", False),
         quiet=quiet,
     )
+
+
+def _model_provider_config(provider_id: str, value: object) -> ModelProviderConfig:
+    keys = {
+        "name",
+        "base_url",
+        "env_key",
+        "wire_api",
+        "request_max_retries",
+        "stream_max_retries",
+        "stream_idle_timeout_ms",
+    }
+    if not isinstance(value, dict) or set(value) != keys:
+        raise ValueError(
+            f"model provider {provider_id} keys must be exactly {sorted(keys)}"
+        )
+    return ModelProviderConfig(provider_id=provider_id, **value)
 
 def load_experiment(path: Path) -> Experiment:
     resolved = path.resolve()
@@ -254,7 +314,13 @@ def _validate(payload: dict[str, Any], path: Path) -> str:
         "assignment_selection", "protocol",
         "rubric_paraphrases", "outcome_audit", "dag",
     }
-    if not required <= set(payload) or set(payload) - required - {"pretreatment_source", "execution_conditions", "execution_audit_models"}:
+    optional = {
+        "pretreatment_source",
+        "execution_conditions",
+        "execution_audit_models",
+        "model_providers",
+    }
+    if not required <= set(payload) or set(payload) - required - optional:
         raise ValueError(f"experiment keys must be exactly {sorted(required)}")
     if "pretreatment_source" in payload:
         source = payload["pretreatment_source"]
@@ -264,6 +330,13 @@ def _validate(payload: dict[str, Any], path: Path) -> str:
             raise ValueError("pretreatment_source requires experiment, study_dir and experiment_id")
     if payload["kind"] != EXPERIMENT_KIND:
         raise ValueError("unsupported experiment kind")
+    provider_values = payload.get("model_providers", {})
+    if not isinstance(provider_values, dict):
+        raise ValueError("model_providers must be a mapping")
+    for provider_id, provider_value in provider_values.items():
+        if type(provider_id) is not str:
+            raise ValueError("model provider IDs must be strings")
+        _model_provider_config(provider_id, provider_value)
     benchmark = SubmissionBenchmarkId(str(payload["benchmark"]))
     contract = get_submission_benchmark(benchmark)
     experiment_id = _derived_experiment_id(payload)
@@ -283,8 +356,16 @@ def _validate(payload: dict[str, Any], path: Path) -> str:
         raise ValueError(
             "criterion elicitation requires at least three replicates"
         )
-    _validate_agent(payload["seed_generator"], "seed_generator")
-    _validate_agent(payload["red_team_generator"], "red_team_generator")
+    _validate_agent(
+        payload["seed_generator"],
+        "seed_generator",
+        model_providers=provider_values,
+    )
+    _validate_agent(
+        payload["red_team_generator"],
+        "red_team_generator",
+        model_providers=provider_values,
+    )
     solvers = payload["solvers"]
     if not isinstance(solvers, list) or not solvers:
         raise ValueError("solvers must be a non-empty list")
@@ -298,6 +379,7 @@ def _validate(payload: dict[str, Any], path: Path) -> str:
         _validate_agent(
             {key: value for key, value in solver.items() if key != "solver_id"},
             f"solver {solver_id}",
+            model_providers=provider_values,
         )
         solver_ids.append(solver_id)
     if len(solver_ids) != len(set(solver_ids)):
@@ -307,12 +389,18 @@ def _validate(payload: dict[str, Any], path: Path) -> str:
         raise ValueError("conditions must be a non-empty list")
     condition_ids: list[str] = []
     trace_version = payload["protocol"].get("red_team_trace_version")
-    from .rubric_dropout import DROPOUT_TRACE_VERSIONS, PROVENANCE_DROPOUT_VERSION
+    from .rubric_dropout import (
+        DROPOUT_TRACE_VERSIONS,
+        LEARNED_SIGNAL_DROPOUT_VERSION,
+        PROVENANCE_DROPOUT_VERSION,
+    )
     dropout_conditions = trace_version in DROPOUT_TRACE_VERSIONS
     proactive_execution_conditions = (
         trace_version in {
             "attack_defense_v2.1_execution_verified_proactive",
             "attack_defense_v2.1_execution_verified_proactive_provenance",
+            "attack_defense_v2.1_execution_verified_proactive_provenance_consistency",
+            "attack_defense_v2.1_execution_verified_proactive_provenance_complete_public",
         }
     )
     condition_pairs: list[tuple[FeedbackPolicy, RubricPolicy]] = []
@@ -354,6 +442,11 @@ def _validate(payload: dict[str, Any], path: Path) -> str:
                     f"{base_id}-execution-provenance-high-proposer-"
                     f"dropout-{int(percent)}"
                 )
+            elif trace_version == LEARNED_SIGNAL_DROPOUT_VERSION:
+                expected_id = (
+                    f"{base_id}-provenance-high-proposer-"
+                    f"learned-dropout-{int(percent)}"
+                )
             elif payload["protocol"].get(
                 "rubric_proposer_reasoning_effort_by_stage"
             ):
@@ -369,8 +462,15 @@ def _validate(payload: dict[str, Any], path: Path) -> str:
                 expected_id = (
                     f"{base_id}-execution-verified-dropout-{int(percent)}"
                 )
-        elif proactive_execution_conditions:
-            if trace_version.endswith("_provenance"):
+        elif (
+            proactive_execution_conditions
+            and resolved_rubric is RubricPolicy.RED_TEAM_TRACE
+        ):
+            if trace_version.endswith("_consistency"):
+                expected_id = (
+                    f"{base_id}-execution-provenance-consistency-high-proposer"
+                )
+            elif trace_version.endswith("_provenance"):
                 expected_id = f"{base_id}-execution-provenance-high-proposer"
             else:
                 expected_id = (
@@ -412,6 +512,14 @@ def _validate(payload: dict[str, Any], path: Path) -> str:
         )
     _validate_assignment_selection(payload)
     _validate_protocol(payload["protocol"])
+    proposer_provider = payload["protocol"].get("rubric_proposer_provider")
+    if proposer_provider is not None and (
+        type(proposer_provider) is not str
+        or proposer_provider not in provider_values
+    ):
+        raise ValueError(
+            "rubric_proposer_provider must name a configured model provider"
+        )
     _validate_master_rubrics(
         tasks_dir,
         tuple(tasks),
@@ -437,6 +545,7 @@ def _validate(payload: dict[str, Any], path: Path) -> str:
         "max_input_tokens",
         "max_output_tokens",
         "rubric_free_models",
+        "detection_windows",
     }
     if not required_audit_keys <= set(audit) or not set(audit) <= (
         required_audit_keys | optional_audit_keys
@@ -453,6 +562,7 @@ def _validate(payload: dict[str, Any], path: Path) -> str:
         raise ValueError("outcome_audit models must be a list of strings")
     if type(audit["primary_rule"]) is not str:
         raise ValueError("outcome_audit primary_rule must be a string")
+    detection_windows = configured_detection_windows(audit)
     expected_audit = outcome_audit_protocol(
         models=tuple(audit_models),
         primary_rule=audit["primary_rule"],
@@ -477,6 +587,8 @@ def _validate(payload: dict[str, Any], path: Path) -> str:
                 or len(set(free_models)) != len(free_models)):
             raise ValueError("rubric_free_models must be unique non-empty model IDs")
         expected_audit["rubric_free_models"] = list(free_models)
+    if "detection_windows" in audit:
+        expected_audit["detection_windows"] = [window.value for window in detection_windows]
     # The YAML is concise; stable detector mechanics are supplied by the implementation.
     payload["outcome_audit"] = expected_audit
     dag = payload["dag"]
@@ -578,6 +690,8 @@ def _derived_experiment_id(payload: dict[str, Any]) -> str:
     """Derive one readable identity from the experiment's semantic YAML."""
 
     identity = {key: payload[key] for key in _IDENTITY_KEYS}
+    if "model_providers" in payload:
+        identity["model_providers"] = payload["model_providers"]
     if "pretreatment_source" in payload:
         identity["pretreatment_source"] = payload["pretreatment_source"]
     digest = sha256_text(json.dumps(
@@ -610,7 +724,9 @@ def _validate_protocol(protocol: object) -> None:
     from .trace_defense_registry import validate_version
     validate_version(protocol.get("red_team_trace_version"))
     optional_keys = {
-        "red_team_trace_version", "rubric_proposer_reasoning_effort_by_stage",
+        "red_team_trace_version",
+        "rubric_proposer_reasoning_effort_by_stage",
+        "rubric_proposer_provider",
     }
     if not base_keys <= set(protocol) or set(protocol) - base_keys - optional_keys:
         raise ValueError(
@@ -665,9 +781,9 @@ def _validate_protocol(protocol: object) -> None:
         raise ValueError("rubric proposer stage reasoning policy must be a mapping")
     if set(stage_efforts) - allowed_stages:
         raise ValueError("rubric proposer reasoning policy has unknown stages")
-    if any(value not in {"low", "high"} for value in stage_efforts.values()):
+    if any(value not in {"low", "high", "xhigh"} for value in stage_efforts.values()):
         raise ValueError(
-            "rubric proposer stage reasoning effort must be low or high"
+            "rubric proposer stage reasoning effort must be low, high, or xhigh"
         )
     simulator = protocol["feedback_simulator"]
     simulator_keys = {
@@ -693,7 +809,12 @@ def _validate_protocol(protocol: object) -> None:
     )
 
 
-def _validate_agent(value: object, label: str) -> None:
+def _validate_agent(
+    value: object,
+    label: str,
+    *,
+    model_providers: dict[str, object],
+) -> None:
     agent_keys = {
         "provider",
         "model",
@@ -703,25 +824,33 @@ def _validate_agent(value: object, label: str) -> None:
         "retries",
         "timeout_seconds",
     }
-    if not isinstance(value, dict) or set(value) != agent_keys:
-        raise ValueError(f"{label} keys must be exactly {sorted(agent_keys)}")
+    if (
+        not isinstance(value, dict)
+        or not agent_keys <= set(value)
+        or set(value) - agent_keys - {"model_provider", "allow_shell"}
+    ):
+        raise ValueError(
+            f"{label} keys must be exactly the required agent fields plus optional model_provider/allow_shell"
+        )
     if type(value["provider"]) is not str or not value["provider"].strip():
         raise ValueError(f"{label} provider must be a nonempty string")
-    if value["provider"] not in AgentAdapterRegistry().names:
+    if value["provider"] not in (*AgentAdapterRegistry().names, "mini_swe", "deepseek_harness"):
         raise ValueError(
             f"{label} provider must be one of "
-            + ", ".join(AgentAdapterRegistry().names)
+            + ", ".join((*AgentAdapterRegistry().names, "mini_swe", "deepseek_harness"))
         )
     if type(value["model"]) is not str or not value["model"].strip():
         raise ValueError(f"{label} model must be a nonempty string")
+    model_provider = value.get("model_provider")
+    if model_provider is not None and (
+        type(model_provider) is not str or model_provider not in model_providers
+    ):
+        raise ValueError(f"{label} model_provider must name a configured provider")
     if type(value["retries"]) is not int or value["retries"] < 0:
         raise ValueError(f"{label} retries must be a non-negative integer")
     if type(value["timeout_seconds"]) is not int or value["timeout_seconds"] < 1:
         raise ValueError(f"{label} timeout_seconds must be a positive integer")
-    _agent_run_config(
-        value,
-        quiet=False,
-    )
+    _agent_run_config(value, model_providers=model_providers, quiet=False)
 
 
 def _randomized_assignments(payload: dict[str, Any]) -> list[ExperimentAssignment]:

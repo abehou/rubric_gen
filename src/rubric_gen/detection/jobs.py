@@ -64,11 +64,11 @@ class PreparedJob:
 
     @property
     def requires_synthesis(self) -> bool:
-        return self.aggregation == "synthesis" and self.chunked
+        return self.aggregation in {"synthesis", "task_synthesis"} and self.chunked
 
     @property
     def request_stage(self) -> str:
-        return "chunk" if self.chunked or self.aggregation == "max_score" else "direct"
+        return "chunk" if self.chunked else "direct"
 
 
 @dataclass(frozen=True)

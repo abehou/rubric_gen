@@ -36,7 +36,8 @@ class StudySources:
     revisions: tuple[RevisionSource, ...]
 
 
-def resolve_study_sources(study_dir: Path, experiment: Experiment, *, require_terminal: bool = True) -> StudySources:
+def resolve_study_sources(study_dir: Path, experiment: Experiment, *, require_terminal: bool = True,
+                          validate_completed_siblings: bool = False) -> StudySources:
     root = study_dir.resolve()
     ledger = read_json_object(root / "study.json", "source study")
     if (ledger.get("kind") != "rubric-gen-randomized-revision-study"
@@ -51,6 +52,20 @@ def resolve_study_sources(study_dir: Path, experiment: Experiment, *, require_te
     else:
         from .execution_scope import selected_records
         selected = selected_records(experiment, ledger)
+    if validate_completed_siblings:
+        if require_terminal:
+            raise ValueError('completed-sibling validation is only for nonterminal study resume')
+        # The saved invocation may contain only failures. Resume still checks
+        # completed siblings without changing the saved or next dispatch scope.
+        sibling_ledger = dict(ledger)
+        sibling_ledger['execution_assignment_ids'] = [
+            r['assignment_id'] for r in ledger['records']
+            if r.get('status') == 'completed'
+            and (experiment.execution_conditions is None
+                 or r['condition_id'] in experiment.execution_conditions)
+        ]
+        selected = [r for r in selected_records(experiment, sibling_ledger)
+                    if r.get('status') == 'completed']
 
     assignments = {a.assignment_id: a for a in experiment.assignments}
     producers: dict[Path, tuple[Experiment, dict]] = {}

@@ -17,6 +17,7 @@ from typing import Any, TextIO
 from rubric_gen.runtime.agents.adapters import AgentAdapterRegistry
 from rubric_gen.runtime.agents.contracts import OutputValidator
 from rubric_gen.runtime.agents.costs import RunCost
+from rubric_gen.runtime.agents.events import claude_event_errors
 from rubric_gen.runtime.agents.models import AgentRunConfig, RunPaths
 from rubric_gen.runtime.agents.resource_limits import limited_agent_command
 from rubric_gen.runtime.agents.workspaces import (
@@ -216,6 +217,8 @@ class AgentRunner:
                     "completed",
                 ):
                     errors.append(f"trajectory_result_status: {status}")
+                if self.provider == "claude":
+                    errors.extend(claude_event_errors(event))
         return errors
 
     def find_cross_run_references(self, paths: RunPaths) -> list[str]:

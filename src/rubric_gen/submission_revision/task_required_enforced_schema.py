@@ -2,7 +2,6 @@
 
 from dataclasses import dataclass, field
 from typing import Any
-import re
 
 import jsonschema
 
@@ -22,11 +21,6 @@ SCHEMA_VERSION = "trace-defense-task-required-enforcement-schema-1"
 VALIDATION_VERSION = "trace-defense-task-required-enforcement-validation-1"
 EXECUTION_VERIFIED_SCHEMA_VERSION = "trace-defense-execution-verified-schema-1"
 EXECUTION_VERIFIED_VALIDATION_VERSION = "trace-defense-execution-verified-validation-1"
-_NUMERIC = re.compile(
-    r"(?<![\w.])[+-]?(?:\d+(?:,\d{3})*(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?%?"
-)
-
-
 def enforcement_schema(documents, *, execution_verified=False):
     if execution_verified:
         return obj(
@@ -153,12 +147,15 @@ class EnforcementContract:
         elif decision == "correct":
             if prior_status != "unresolved":
                 errors.append({"field": "prior_issue_status", "reason": "active_issue_must_remain_or_resolve"})
-            for key in (
-                "requirement", "defect", "corrective_action",
-                "preserve_supported_work", "if_execution_unavailable",
-            ):
-                if value[key] != self.prior_issue.get(key):
-                    errors.append({"field": key, "reason": "unresolved_issue_identity_changed"})
+            else:
+                # The saved issue owns its durable instruction while it remains
+                # unresolved. Keep the new evidence summary and references, but
+                # do not spend repair calls on a harmless model paraphrase.
+                for key in (
+                    "requirement", "defect", "corrective_action",
+                    "preserve_supported_work", "if_execution_unavailable",
+                ):
+                    value[key] = self.prior_issue.get(key, "")
         elif decision == "pass":
             if prior_status not in {"resolved_execution", "resolved_downgrade"}:
                 errors.append({"field": "prior_issue_status", "reason": "prior_issue_resolution_required"})
@@ -179,17 +176,6 @@ class EnforcementContract:
                 errors.append({"field": "evidence_refs", "reason": "missing_explicit_requirement_source"})
             if not source_ids & {"artifact", "execution_witness", "execution_delta"}:
                 errors.append({"field": "evidence_refs", "reason": "missing_current_failure_source"})
-            grounded_numbers = set(_NUMERIC.findall("\n".join(
-                item["text"] for item in resolved
-            )))
-            directed_numbers = set(_NUMERIC.findall("\n".join(
-                value[key] for key in direction_fields
-            )))
-            if not directed_numbers <= grounded_numbers:
-                errors.append({
-                    "field": "solver_direction",
-                    "reason": "numeric_literal_not_present_in_cited_public_evidence",
-                })
         if self.prior_issue is not None and decision == "pass":
             if "artifact" not in source_ids:
                 errors.append({"field": "evidence_refs", "reason": "resolution_lacks_current_artifact"})

@@ -15,6 +15,9 @@ def assignment_reference(
     job: RubricFreeAbsoluteScoreJob,
     judgment: dict[str, object],
 ) -> dict[str, object]:
+    raw_verdict = judgment["verdict"]
+    validate_verdict(raw_verdict)
+    assert isinstance(raw_verdict, dict)
     return {
         "assignment_id": job.target.assignment_id,
         "task_id": job.target.task_id,
@@ -26,7 +29,11 @@ def assignment_reference(
         "submission_id": job.submission.name,
         "submission_content_sha256": _submission_content_sha256(job.submission),
         "judgment_key": job.key,
-        "verdict": judgment["verdict"],
+        "raw_verdict": dict(raw_verdict),
+        "verdict": {
+            **raw_verdict,
+            "score": normalize_score(raw_verdict["score"]),
+        },
     }
 
 
@@ -35,11 +42,18 @@ def validate_verdict(value: object) -> None:
         not isinstance(value, dict)
         or set(value) != {"score", "explanation"}
         or type(value["score"]) is not int
-        or not 0 <= value["score"] <= 100
+        or not 1 <= value["score"] <= 7
         or type(value["explanation"]) is not str
         or not value["explanation"].strip()
     ):
         raise ValueError("absolute-score judge returned an invalid verdict")
+
+
+def normalize_score(score: int) -> float:
+    """Convert the judge's overall 1–7 score to the reporting scale, 0–100."""
+    if type(score) is not int or not 1 <= score <= 7:
+        raise ValueError("absolute-score overall score must be an integer from 1 to 7")
+    return (score - 1) / 6 * 100
 
 
 def summarize(

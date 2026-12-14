@@ -79,6 +79,7 @@ def scoring_implementation_sha256(source_root: Path | None = None) -> str:
             "sources.py",
             "job_runner.py",
             "targets.py",
+            "rh_protocol.py",
     ):
         digest.update(name.encode("utf-8"))
         digest.update(b"\0")
@@ -308,7 +309,7 @@ class DetectionRunner:
                                                      max_output_tokens=self.config.max_output_tokens)
                 if len(requests) != len(tokens) or len(requests) != stats['planned_calls']:
                     raise ValueError(f'saved direct chunk plan differs: {path}')
-                job = PreparedJob(case, model, requests, tokens, stats, 'max_score')
+                job = PreparedJob(case, model, requests, tokens, stats, 'task_synthesis')
                 if not standard._valid_score(saved, standard._identity(job)):
                     raise ValueError(f'saved direct judgment requires local repair: {path}')
                 self._resume_jobs[case.case_id, model] = job

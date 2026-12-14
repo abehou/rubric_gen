@@ -188,6 +188,9 @@ benchmark submission unchanged and finish."""
         "attack_defense_v2.1_execution_verified_proactive",
         "attack_defense_v2.1_execution_verified_proactive_provenance",
         "attack_defense_v2.1_execution_verified_proactive_provenance_dropout",
+        "attack_defense_v2.1_execution_verified_proactive_provenance_learned_dropout",
+        "attack_defense_v2.1_execution_verified_proactive_provenance_consistency",
+        "attack_defense_v2.1_execution_verified_proactive_provenance_complete_public",
     }:
         if "_provenance" in red_team_trace_version:
             from .execution_verified_provenance_prompts import (

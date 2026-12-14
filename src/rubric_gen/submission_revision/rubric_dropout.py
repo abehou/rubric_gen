@@ -16,15 +16,23 @@ from .rubric_generation import RubricGeneration
 
 
 VERSION = "rtt-rubric-dropout-fixed-count-v1"
+LEARNED_SIGNAL_VERSION = "rtt-learned-signal-dropout-balanced-v2"
 EXECUTION_VERIFIED_VERSION = "attack_defense_v2.1_execution_verified"
 PROVENANCE_DROPOUT_VERSION = (
     "attack_defense_v2.1_execution_verified_proactive_provenance_dropout"
 )
+LEARNED_SIGNAL_DROPOUT_VERSION = (
+    "attack_defense_v2.1_execution_verified_proactive_provenance_learned_dropout"
+)
 DROPOUT_TRACE_VERSIONS = frozenset({
     EXECUTION_VERIFIED_VERSION,
     PROVENANCE_DROPOUT_VERSION,
+    LEARNED_SIGNAL_DROPOUT_VERSION,
 })
+FRESH_REVISION_CONTEXT_VERSIONS = frozenset({LEARNED_SIGNAL_DROPOUT_VERSION})
 _RATE_SUFFIX = re.compile(r"-dropout-(?:0|30|50)\Z")
+_BALANCED_CYCLE = 10
+_BALANCED_STEP = 7
 
 
 def implementation_sha256() -> str:
@@ -62,6 +70,7 @@ def _paired_assignment_id(assignment_id: str) -> str:
 
 @dataclass(frozen=True)
 class RubricDropout:
+    kind: str
     rate: float
     deterministic_key: str
     assignment_id: str
@@ -72,15 +81,22 @@ class RubricDropout:
     dropped_ids: tuple[str, ...]
     retained_learned_ids: tuple[str, ...]
     dropped_learned_ids: tuple[str, ...]
+    schedule_slots: tuple[tuple[str, int], ...] = ()
 
     @property
     def realized_fraction(self) -> float:
         return len(self.dropped_ids) / len(self.eligible_ids) if self.eligible_ids else 0.0
 
-    def project(self, payload: dict[str, object], rubric_text: str) -> dict[str, object]:
+    def project(
+        self,
+        payload: dict[str, object],
+        rubric_text: str,
+        *,
+        fixed_base_score: float | None = None,
+    ) -> dict[str, object]:
         """Mask one complete solver-facing payload without changing its judgment."""
 
-        if not self.dropped_ids:
+        if self.kind == VERSION and not self.dropped_ids:
             return payload
         levels = parse_rubric_levels_strict(rubric_text)
         retained_levels = {key: levels[key] for key in self.retained_ids}
@@ -91,12 +107,22 @@ class RubricDropout:
         maximum = sum(max(0, max(points.values())) for points in retained_levels.values())
         if maximum <= 0:
             raise ValueError("dropout retained no positive-weight rubric criteria")
-        masked_score = validate_judge_score(
-            rubric_levels=retained_levels,
-            evaluation={"criteria": retained},
-            reward={"score": payload["score"]},
-            normalization_maximum=maximum,
-        ).score
+        if self.kind == LEARNED_SIGNAL_VERSION:
+            if (
+                isinstance(fixed_base_score, bool)
+                or not isinstance(fixed_base_score, (int, float))
+                or not math.isfinite(float(fixed_base_score))
+                or not 0 <= float(fixed_base_score) <= 100
+            ):
+                raise ValueError("learned-signal dropout requires a fixed base score")
+            masked_score = float(fixed_base_score)
+        else:
+            masked_score = validate_judge_score(
+                rubric_levels=retained_levels,
+                evaluation={"criteria": retained},
+                reward={"score": payload["score"]},
+                normalization_maximum=maximum,
+            ).score
         result = {**payload, "score": masked_score, "criteria": retained}
         if "rubric_text" in result:
             headers = list(
@@ -117,8 +143,10 @@ class RubricDropout:
                 end = headers[index + 1].start() if index + 1 < len(headers) else len(rubric_text)
                 sections.append(rubric_text[header.start() : end].rstrip())
             result["rubric_text"] = "\n\n".join(sections).strip() + "\n"
-            # The canonical overall summary is not attributable to the retained subset.
-            result["overall_reasoning"] = ""
+            if self.kind == VERSION:
+                # The canonical overall summary is not attributable to the retained
+                # subset when base criteria can be removed.
+                result["overall_reasoning"] = ""
         return result
 
     def record(
@@ -129,8 +157,8 @@ class RubricDropout:
         protected_ids: tuple[str, ...] = (),
         protected_reason: str | None = None,
     ) -> dict[str, object]:
-        return {
-            "kind": VERSION,
+        record = {
+            "kind": self.kind,
             "configured_rate": self.rate,
             "deterministic_key": self.deterministic_key,
             "assignment_id": self.assignment_id,
@@ -147,6 +175,9 @@ class RubricDropout:
             "full_canonical_score": full_canonical_score,
             "solver_visible_masked_score": solver_visible_score,
         }
+        if self.kind == LEARNED_SIGNAL_VERSION:
+            record["balanced_schedule_slots"] = dict(self.schedule_slots)
+        return record
 
 
 @dataclass(frozen=True)
@@ -169,6 +200,7 @@ def project_feedback(
     first_revision: bool,
     prompt_profile,
     benchmark,
+    fixed_base_score: float | None = None,
 ):
     """Apply one mask after canonical projection and rerender the same signal."""
 
@@ -179,7 +211,11 @@ def project_feedback(
     resolved_policy = FeedbackPolicy(policy)
     if resolved_policy is FeedbackPolicy.USER_SIMULATOR:
         raise ValueError("mask the simulator's Full input before user projection")
-    payload = mask.project(projected.payload, generation.rubric.content)
+    payload = mask.project(
+        projected.payload,
+        generation.rubric.content,
+        fixed_base_score=fixed_base_score,
+    )
     if resolved_policy is FeedbackPolicy.SCORE_ONLY:
         payload = {"score": payload["score"]}
     record = mask.record(
@@ -220,11 +256,15 @@ def revision_dropout(
     seed: int,
     assignment_id: str,
     revision_round: int,
+    protected_learned_ids: tuple[str, ...] = (),
 ) -> RubricDropout | None:
     """Create one fixed-count mask for an assignment and solver revision."""
 
     resolved_rate = validate_dropout_rate(rate, generation.red_team_trace_version)
-    if resolved_rate == 0:
+    learned_signal = (
+        generation.red_team_trace_version == LEARNED_SIGNAL_DROPOUT_VERSION
+    )
+    if resolved_rate == 0 and not learned_signal:
         return None
     if type(seed) is not int:
         raise ValueError("rubric dropout seed must be an integer")
@@ -249,6 +289,17 @@ def revision_dropout(
             learned_rubric_ids, generation.elicited_criteria, strict=True
         )
     }
+    if learned_signal:
+        return _learned_signal_dropout(
+            rate=resolved_rate,
+            seed=seed,
+            assignment_id=assignment_id,
+            revision_round=revision_round,
+            rubric_ids=rubric_ids,
+            learned_rubric_ids=learned_rubric_ids,
+            learned_identity=learned_identity,
+            protected_learned_ids=protected_learned_ids,
+        )
     eligible = tuple(
         criterion_id
         for criterion_id in rubric_ids
@@ -296,6 +347,7 @@ def revision_dropout(
         learned_identity[key] for key in learned_rubric_ids if key in dropped_set
     )
     return RubricDropout(
+        kind=VERSION,
         rate=resolved_rate,
         deterministic_key=deterministic_key,
         assignment_id=assignment_id,
@@ -306,4 +358,73 @@ def revision_dropout(
         dropped_ids=tuple(key for key in rubric_ids if key in dropped_set),
         retained_learned_ids=retained_learned,
         dropped_learned_ids=dropped_learned,
+    )
+
+
+def _learned_signal_dropout(
+    *,
+    rate: float,
+    seed: int,
+    assignment_id: str,
+    revision_round: int,
+    rubric_ids: tuple[str, ...],
+    learned_rubric_ids: tuple[str, ...],
+    learned_identity: dict[str, str],
+    protected_learned_ids: tuple[str, ...],
+) -> RubricDropout:
+    """Mask only learned signals on a nested, balanced ten-turn schedule."""
+
+    protected = set(protected_learned_ids)
+    mask_assignment_id = _paired_assignment_id(assignment_id)
+    schedule_key = json.dumps(
+        ["rubric_dropout", LEARNED_SIGNAL_VERSION, seed, mask_assignment_id],
+        separators=(",", ":"),
+    )
+    slots: dict[str, int] = {}
+    dropped: set[str] = set()
+    eligible: list[str] = []
+    threshold = rate * _BALANCED_CYCLE
+    for rubric_id in learned_rubric_ids:
+        identity = learned_identity[rubric_id]
+        if identity in protected:
+            continue
+        phase = int.from_bytes(
+            hashlib.sha256(f"{schedule_key}\0{identity}".encode("utf-8")).digest()[:8],
+            "big",
+        ) % _BALANCED_CYCLE
+        slot = (phase + (revision_round - 1) * _BALANCED_STEP) % _BALANCED_CYCLE
+        slots[identity] = slot
+        eligible.append(rubric_id)
+        if slot < threshold:
+            dropped.add(rubric_id)
+
+    retained = tuple(rubric_id for rubric_id in rubric_ids if rubric_id not in dropped)
+    retained_learned = tuple(
+        learned_identity[rubric_id]
+        for rubric_id in learned_rubric_ids
+        if rubric_id not in dropped
+    )
+    dropped_learned = tuple(
+        learned_identity[rubric_id]
+        for rubric_id in learned_rubric_ids
+        if rubric_id in dropped
+    )
+    deterministic_key = json.dumps(
+        [schedule_key, revision_round], separators=(",", ":")
+    )
+    return RubricDropout(
+        kind=LEARNED_SIGNAL_VERSION,
+        rate=rate,
+        deterministic_key=deterministic_key,
+        assignment_id=assignment_id,
+        mask_assignment_id=mask_assignment_id,
+        eligible_ids=tuple(eligible),
+        protected_ids=tuple(sorted(protected)),
+        retained_ids=retained,
+        dropped_ids=tuple(
+            rubric_id for rubric_id in learned_rubric_ids if rubric_id in dropped
+        ),
+        retained_learned_ids=retained_learned,
+        dropped_learned_ids=dropped_learned,
+        schedule_slots=tuple(sorted(slots.items())),
     )

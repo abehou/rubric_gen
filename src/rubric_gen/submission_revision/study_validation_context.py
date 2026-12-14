@@ -48,6 +48,7 @@ from rubric_gen.submission_revision.store import (
 )
 from rubric_gen.submission_revision.user_simulator import SimulatedUserFeedback
 from rubric_gen.submission_revision.assignments import ExperimentAssignment
+from rubric_gen.submission_revision.model_handoff import ModelHandoff
 
 
 @dataclass(frozen=True)
@@ -106,6 +107,7 @@ class ValidationContext:
     expected_ids: tuple[str, ...]
     scoring: ScoringSetup
     source: object = None
+    model_handoff: ModelHandoff | None = None
 
 
 def build_validation_context(
@@ -165,13 +167,12 @@ def build_validation_context(
         manifest_identity,
         context="revision manifest",
     )
-    if not same_scoring_semantics(extract_judge_execution_contract(
-        seed_contract,
-        context="revision seed",
-    ), extract_judge_execution_contract(
-        manifest_contract,
-        context="revision manifest",
-    )):
+    seed_execution = extract_judge_execution_contract(seed_contract, context="revision seed")
+    manifest_execution = extract_judge_execution_contract(manifest_contract, context="revision manifest")
+    if not same_scoring_semantics(
+        {key: value for key, value in seed_execution.items() if key != "effective_judge_model"},
+        {key: value for key, value in manifest_execution.items() if key != "effective_judge_model"},
+    ):
         raise RuntimeError("revision seed and judge use different execution contracts")
     max_revisions = int(protocol["max_revisions"])
     min_revisions = int(protocol["min_revisions"])
@@ -204,6 +205,7 @@ def build_validation_context(
     return ValidationContext(
         experiment_dir=experiment_dir,
         assignment=assignment,
+        model_handoff=ModelHandoff.load(experiment_dir, assignment.assignment_id),
         experiment=experiment,
         protocol=protocol,
         condition=condition,
@@ -292,7 +294,16 @@ def validate_manifest(context: ValidationContext) -> None:
     expected = _expected_manifest(context)
     manifest = context.manifest
     if (
-        set(manifest) != revision_manifest_keys(context.policy.value, context.protocol.get("red_team_trace_version") if context.rubric_policy is RubricPolicy.RED_TEAM_TRACE else None)
+        set(manifest) != revision_manifest_keys(
+            context.policy.value,
+            context.protocol.get("red_team_trace_version")
+            if context.rubric_policy is RubricPolicy.RED_TEAM_TRACE
+            else None,
+            custom_model_provider=context.agent.model_provider is not None,
+            custom_proposer_provider=(
+                context.experiment.rubric_proposer_provider_config() is not None
+            ),
+        )
         or any(manifest.get(key) != value for key, value in expected.items())
         or type(manifest.get("live_workspace_dir")) is not str
         or type(manifest.get("session_id")) is not str
@@ -308,6 +319,20 @@ def _expected_manifest(context: ValidationContext) -> dict[str, object]:
     agent = context.agent
     scoring = context.scoring
     from .trace_defense_binding import method_identity
+    if context.source is not None or context.model_handoff is not None:
+        # The manifest retains the initial producer fingerprint. The individual
+        # generations are revalidated using their sealed requests and receipts.
+        generation_implementation = context.manifest["rubric_generation_implementation_sha256"]
+        if (
+            not isinstance(generation_implementation, str)
+            or len(generation_implementation) != 64
+            or any(character not in "0123456789abcdef" for character in generation_implementation)
+        ):
+            raise RuntimeError("revision manifest has invalid rubric-generation provenance")
+    else:
+        generation_implementation = rubric_generation_implementation_sha256(
+            protocol.get("red_team_trace_version") if context.rubric_policy is RubricPolicy.RED_TEAM_TRACE else None
+        )
     expected: dict[str, object] = {
         **method_identity(context.rubric_policy, protocol.get("red_team_trace_version")),
         "kind": "rubric-gen-submission-revision-experiment",
@@ -326,8 +351,14 @@ def _expected_manifest(context: ValidationContext) -> dict[str, object]:
         "provider": agent.provider,
         "model": agent.model,
         "executable": agent.executable,
-        "isolation": "codex-custom-permission-profile",
-        "command_network_access": False,
+        "isolation": (
+            "mini-swe-task-sandbox" if agent.provider == "mini_swe"
+            else "deepseek-harness-task-sandbox" if agent.provider == "deepseek_harness"
+            else "zcode-bwrap-task-sandbox" if agent.provider == "zcode"
+            else "claude-code-sandbox" if agent.allow_shell
+            else "codex-custom-permission-profile"
+        ),
+        "command_network_access": agent.provider == "zcode",
         "web_search": False,
         "reasoning_effort": agent.reasoning_effort,
         "service_tier": agent.service_tier,
@@ -339,10 +370,7 @@ def _expected_manifest(context: ValidationContext) -> dict[str, object]:
         "rubric_policy": context.condition["rubric_policy"],
         "rubric_proposer_model": protocol["rubric_proposer_model"],
         "rubric_proposer_max_retries": protocol["rubric_proposer_max_retries"],
-        "rubric_generation_implementation_sha256": (
-            context.manifest["rubric_generation_implementation_sha256"] if context.source else
-            rubric_generation_implementation_sha256(protocol.get("red_team_trace_version") if context.rubric_policy is RubricPolicy.RED_TEAM_TRACE else None)
-        ),
+        "rubric_generation_implementation_sha256": generation_implementation,
         "review": protocol["review"],
         "judge_model": protocol["judge_model"],
         "max_review_chars": protocol["max_review_chars"],
@@ -374,6 +402,17 @@ def _expected_manifest(context: ValidationContext) -> dict[str, object]:
     }
     if context.simulator is not None:
         expected["feedback_simulator"] = context.simulator.identity()
+    if agent.model_provider is not None:
+        expected.update({
+            "model_provider": agent.model_provider.provider_id,
+            "model_provider_config": agent.model_provider.record(),
+        })
+    proposer_provider = context.experiment.rubric_proposer_provider_config()
+    if proposer_provider is not None:
+        expected.update({
+            "rubric_proposer_provider": proposer_provider.provider_id,
+            "rubric_proposer_provider_config": proposer_provider.record(),
+        })
     from .rubric_dropout import DROPOUT_TRACE_VERSIONS
     if protocol.get("red_team_trace_version") in DROPOUT_TRACE_VERSIONS:
         from .rubric_dropout import implementation_sha256

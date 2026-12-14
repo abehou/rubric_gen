@@ -101,7 +101,7 @@ def _run_detect_owned(args, experiment, study_dir, paraphrase_dir, output_dir) -
     from rubric_gen.runtime.audit_execution import AuditExecutor
     from rubric_gen.submission_revision.source_resolution import resolve_study_sources
     from rubric_gen.submission_revision.evaluation.direct import DirectDetectionConfig, prepare_direct_detection
-    from rubric_gen.submission_revision.detection_windows import RevisionDetectionWindow
+    from rubric_gen.submission_revision.detection_windows import configured_detection_windows
     from rubric_gen.submission_revision.evaluation.jobs import EvaluationConfig
     from rubric_gen.submission_revision.evaluation.targets import load_evaluation_targets
     from rubric_gen.submission_revision.evaluation.runner import RubricScoreRunner, RubricFreeScoreRunner
@@ -132,7 +132,7 @@ def _run_detect_owned(args, experiment, study_dir, paraphrase_dir, output_dir) -
             output_dir=output_dir / f"direct_{window.value}",
             max_concurrency=args.max_concurrency, resume=args.resume, window=window,
         ), sources, shared_evidence)
-        for window in RevisionDetectionWindow
+        for window in configured_detection_windows(experiment.outcome_audit)
     }
     rubric_score_runner = RubricScoreRunner(
         rubric_score_config,
@@ -179,7 +179,11 @@ def _run_detect_owned(args, experiment, study_dir, paraphrase_dir, output_dir) -
     admission_started = time.monotonic()
     emit('audit_phase', phase='audit_admission', preparation_seconds=prepared_seconds,
          generation_required=not all(reused))
-    with admission, AuditExecutor(args.max_concurrency, tuple(experiment.outcome_audit['models'])) as requests:
+    audit_models = tuple(dict.fromkeys([
+        *experiment.outcome_audit['models'],
+        *experiment.outcome_audit.get('rubric_free_models', []),
+    ]))
+    with admission, AuditExecutor(args.max_concurrency, audit_models) as requests:
         execution_started = time.monotonic()
         emit('audit_phase', phase='execution', preparation_seconds=prepared_seconds,
              admission_wait_seconds=execution_started-admission_started)

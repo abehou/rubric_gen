@@ -54,6 +54,37 @@ _STUDY_LEASE_NAME = ".study.lock"
 _PROVIDER_HEALTH_FAILURE_LIMIT = 3
 _PROVIDER_CIRCUIT_COOLDOWN_SECONDS = 30
 _ASSIGNMENT_TRANSIENT_ATTEMPTS = 3
+_OWNER_ADMISSION_STOP_ERROR = (
+    "Phala relay request failed: Owner stopped new admissions; accepted calls remain intact"
+)
+
+
+def _response_free_owner_stop(directory: Path, attempts: list[dict]) -> bool:
+    """Recognize the host relay's pre-admission stop, never a model response.
+
+    These exact RuntimeErrors are emitted before the relay admits a request.
+    Require the complete native initial-attempt sequence; a returned response,
+    repair, mixed error, or missing receipt cannot gain another stage budget.
+    """
+    from .execution_verified_prompts import STAGES
+
+    if not attempts:
+        return False
+    stage = attempts[0].get("stage")
+    return isinstance(stage, str) and stage in STAGES and all(
+        attempt.get("request_sha256") == directory.name
+        and type(attempt.get("attempt")) is int
+        and attempt["attempt"] == index + 1
+        and attempt.get("stage") == stage
+        and attempt.get("status") == "provider_failure"
+        and attempt.get("permanent") is False
+        and attempt.get("error_type") == "RuntimeError"
+        and attempt.get("error") == _OWNER_ADMISSION_STOP_ERROR
+        and attempt.get("request_kind") == "initial"
+        and "repair_state" in attempt and attempt["repair_state"] is None
+        and not {"output", "parsed_response", "resolved_evidence"}.intersection(attempt)
+        for index, attempt in enumerate(attempts)
+    )
 
 
 def _permanent_provider_failure(error: BaseException) -> bool:
@@ -65,6 +96,27 @@ def _permanent_provider_failure(error: BaseException) -> bool:
             return True
         error = error.__cause__
     return False
+
+
+def _provider_wide_permanent_failure(error: BaseException) -> bool:
+    """Only authentication, endpoint, or quota errors stop all assignments.
+
+    Request-specific HTTP 400/422 responses stay local to their assignment.
+    They are not retried, but must not cascade through the provider circuit.
+    """
+    seen = set()
+    has_permanent = False
+    while error is not None and id(error) not in seen:
+        seen.add(id(error))
+        status = getattr(error, "status_code", None)
+        if status in {400, 422}:
+            return False
+        if status in {401, 403, 404} or getattr(error, "code", None) in {
+            "insufficient_quota", "invalid_api_key"
+        }:
+            has_permanent = True
+        error = error.__cause__
+    return has_permanent
 
 
 def _retryable_assignment_failure(error: BaseException) -> bool:
@@ -101,7 +153,7 @@ class _ProviderCircuit:
             if self._reason is not None:
                 raise _ProviderCircuitOpen(
                     f"{self.provider} provider circuit is open after "
-                    f"{self._failures} transport failures: {self._reason}"
+                    f"{self._failures} provider failures: {self._reason}"
                 )
 
     def wait(self) -> None:
@@ -125,7 +177,7 @@ class _ProviderCircuit:
         if (isinstance(error, CodexProviderHealthError)
                 and str(error).startswith("Codex app-server start failed after ")):
             return  # Local process startup is not evidence of a provider outage.
-        permanent = _permanent_provider_failure(error)
+        permanent = _provider_wide_permanent_failure(error)
         if not permanent and not (_retryable_assignment_failure(error) or isinstance(error, (CodexProviderHealthError, RubricProposerProviderError))):
             return
         with self._lock:
@@ -283,13 +335,14 @@ class StudyRunner:
         if completed:
             from .source_resolution import resolve_study_sources
             # The full ledger remains authoritative even for a partial resume.
-            resolve_study_sources(self.root, self.experiment, require_terminal=False)
+            resolve_study_sources(self.root, self.experiment, require_terminal=False,
+                                  validate_completed_siblings=True)
         _reclaim_interrupted_records(manifest)
         self._rearm_transport_failures(manifest, assignments)
         return manifest
 
     def _rearm_transport_failures(self, manifest, assignments) -> None:
-        """Give an explicit resume a fresh budget for response-free transport work.
+        """Give an explicit resume a fresh budget for response-free host failures.
 
         A live invocation still stops at its existing retry limit. Preserve
         every old attempt before retrying the same request; never clear a
@@ -301,10 +354,15 @@ class StudyRunner:
         for assignment in self._pending_assignments(manifest, assignments):
             record = _record_for(manifest, assignment.assignment_id)
             if (record.get("status") != "failed"
-                    or not record.get("automatic_recovery_exhausted")
-                    or record.get("failure_category") != "transient_connection"):
+                    or not record.get("automatic_recovery_exhausted")):
+                continue
+            transport_failure = record.get("failure_category") == "transient_connection"
+            owner_stop = (record.get("failure_category") == "structural"
+                          and record.get("error_type") == "RubricProposerProviderError")
+            if not (transport_failure or owner_stop):
                 continue
             requests = []
+            owner_stop_errors = set()
             request_root = self._experiment_dir(assignment) / "trace-defense-v2-requests"
             if request_root.is_symlink():
                 raise RuntimeError("transport recovery request root is a symlink")
@@ -315,27 +373,39 @@ class StudyRunner:
                     continue
                 paths = sorted(directory.glob("attempt-*.json"))
                 if not paths:
+                    if owner_stop:
+                        requests = []
+                        break
                     continue
+                if any(path.is_symlink() for path in paths):
+                    raise RuntimeError("transport recovery attempt is a symlink")
                 attempts = [read_json_object(p, "retained transport attempt") for p in paths]
-                if not all(a.get("status") == "provider_failure" and not a.get("permanent")
-                           and "output" not in a and a.get("error_type") in transport_errors
-                           for a in attempts):
+                eligible = (_response_free_owner_stop(directory, attempts) if owner_stop else all(
+                    a.get("status") == "provider_failure" and not a.get("permanent")
+                    and "output" not in a and a.get("error_type") in transport_errors
+                    for a in attempts))
+                if not eligible:
                     requests = []
                     break
                 requests.append(directory)
+                if owner_stop:
+                    owner_stop_errors.add(f"{attempts[0]['stage']}: provider failure at {directory}")
             if not requests:
                 continue
+            if owner_stop and record.get("error") not in owner_stop_errors:
+                continue
             self._archive_assignment_failure(record)
+            cause = "owner-stop" if owner_stop else "transport"
             archive = (self.root / "execution-attempts" / assignment.assignment_id
-                       / f"transport-{time.time_ns()}")
+                       / f"{cause}-{time.time_ns()}")
             archive.mkdir()
             for directory in requests:
                 directory.rename(archive / directory.name)
             record.update(automatic_recovery_exhausted=False, automatic_attempt_count=0,
-                          next_automatic_action="explicit resume after archived transport failure",
+                          next_automatic_action=f"explicit resume after archived {cause} failure",
                           transport_recovery_archive=str(archive))
             emit("assignment_transport_resume", assignment_id=assignment.assignment_id,
-                 archived_requests=len(requests), archive=str(archive))
+                 archived_requests=len(requests), archive=str(archive), cause=cause)
 
     def _pending_assignments(
         self,
@@ -547,8 +617,18 @@ class StudyRunner:
             model=str(protocol["rubric_proposer_model"]),
             service_tier=seed_agent.service_tier,
             max_retries=int(protocol["rubric_proposer_max_retries"]),
+            provider_config=self.experiment.rubric_proposer_provider_config(),
         )
         operation = ensure_pretreatment_rubric
+        existing_pool = shared_pretreatment_rubric_dir(
+            self.pretreatment_root, task_id,
+            rubric.content_sha256, development_rubric.content_sha256,
+        )
+        if (existing_pool / "pretreatment.json").is_file():
+            # A completed starting rubric is an immutable input, including its
+            # producing implementation; resume validates it without generation.
+            from rubric_gen.submission_revision.pretreatment_rubrics import validate_pretreatment_rubric
+            operation = validate_pretreatment_rubric
         if self.pretreatment_source_root is not None:
             from rubric_gen.submission_revision.pretreatment_rubrics import validate_pretreatment_rubric
             source = shared_pretreatment_rubric_dir(
@@ -647,6 +727,9 @@ class StudyRunner:
             rubric_dropout_rate=float(condition.get("rubric_dropout_rate", 0.0)),
             randomization_seed=int(self.experiment.payload["randomization"]["seed"]),
             rubric_proposer_model=str(protocol["rubric_proposer_model"]),
+            rubric_proposer_provider=(
+                self.experiment.rubric_proposer_provider_config()
+            ),
             rubric_proposer_reasoning_effort_by_stage=tuple(sorted(
                 dict(protocol.get("rubric_proposer_reasoning_effort_by_stage", {})).items()
             )),

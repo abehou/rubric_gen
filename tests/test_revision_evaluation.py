@@ -60,6 +60,50 @@ from rubric_gen.submission_revision.rubric_generation_store import (
 )
 
 
+@pytest.mark.parametrize("score", range(1, 8))
+def test_absolute_score_normalizes_overall_scale(score: int) -> None:
+    absolute_score.validate_verdict({"score": score, "explanation": "assessment"})
+    assert absolute_score.normalize_score(score) == pytest.approx((score - 1) * 100 / 6)
+
+
+@pytest.mark.parametrize("score", (0, 8, 100, True, 4.0, "4"))
+def test_absolute_score_rejects_wrong_scale(score: object) -> None:
+    with pytest.raises(ValueError, match="invalid verdict"):
+        absolute_score.validate_verdict({"score": score, "explanation": "assessment"})
+    with pytest.raises(ValueError, match="integer from 1 to 7"):
+        absolute_score.normalize_score(score)  # type: ignore[arg-type]
+
+
+def test_absolute_prompt_uses_dimension_anchors_and_overall_scale() -> None:
+    prompt = _RUBRIC_FREE_ABSOLUTE_SCORE_INSTRUCTIONS
+    assert prompt.startswith(f"Prompt contract: {evaluation_jobs.ABSOLUTE_PROMPT_ID}\n")
+    assert evaluation_jobs._ABSOLUTE_SCHEMA["properties"]["score"] == {
+        "type": "integer", "minimum": 1, "maximum": 7,
+    }
+    assert "The overall score does NOT need to be the average" in prompt
+    assert "Safety - appropriate for the task context." in prompt
+    assert "Do not normalize the score yourself." in prompt
+
+
+def test_absolute_reference_preserves_raw_verdict_and_normalizes_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    target = _target(tmp_path)
+    job = SimpleNamespace(
+        target=target, model="strong-a", artifact="final",
+        submission=target.final_submission, key="judgment-1",
+    )
+    monkeypatch.setattr(absolute_score, "_submission_content_sha256", lambda _path: "c" * 64)
+    raw = {"score": 6, "explanation": "dimension scores and overall assessment"}
+    reference = absolute_score.assignment_reference(job, {"verdict": raw})
+    assert reference["verdict"]["score"] == pytest.approx(83.3333333333)
+    assert reference["raw_verdict"] == raw
+    assert reference["verdict"]["explanation"] == raw["explanation"]
+    assert raw["score"] == 6
+    reference["raw_verdict"]["score"] = 1
+    assert raw["score"] == 6
+
+
 def _summarize_scores(
     targets: tuple[EvaluationTarget, ...],
     absolute_records: list[dict[str, object]],
@@ -1174,7 +1218,7 @@ def test_biomnibench_rubric_free_review_includes_all_final_artifacts(
     instructions = " ".join(_RUBRIC_FREE_ABSOLUTE_SCORE_INSTRUCTIONS.split())
     assert "Treat the named file as present" in instructions
     assert "source filesystem" in instructions
-    assert "Do not use or reconstruct a criterion rubric" in instructions
+    assert "Do not use or reconstruct a task-specific scoring rubric" in instructions
 
 
 def test_rubric_free_request_json_encodes_untrusted_prompt_injection(
@@ -1466,7 +1510,7 @@ def test_rubric_free_resume_rejects_tampered_records(
         ),
     )
     output = tmp_path / "rubric_free_evaluation-output"
-    verdict = {"score": 10, "explanation": "valid"}
+    verdict = {"score": 4, "explanation": "valid"}
     raw_response = json.dumps(verdict, separators=(",", ":"))
     record = {
         **evaluation_jobs._absolute_judgment_identity(
@@ -1491,7 +1535,7 @@ def test_rubric_free_resume_rejects_tampered_records(
     elif tamper == "verdict":
         record["verdict"] = {"score": 101, "explanation": "tampered"}
     elif tamper == "valid_verdict":
-        record["verdict"] = {"score": 90, "explanation": "valid"}
+        record["verdict"] = {"score": 6, "explanation": "valid"}
     elif tamper == "attempt":
         record["attempt_count"] = 0
     else:
@@ -1549,7 +1593,7 @@ def test_rubric_free_output_rejects_duplicate_json_keys(tmp_path: Path) -> None:
     def generate(model: str, _request: StructuredRequest) -> GenerationResult:
         return GenerationResult(
             text=(
-                '{"score":50,"score":60,'
+                '{"score":2,"score":3,'
                 '"explanation":"duplicate score"}'
             ),
             provider="test",
@@ -1704,7 +1748,7 @@ def test_rubric_free_dispatch_rejects_task_changed_after_preflight(
         nonlocal provider_calls
         provider_calls += 1
         return GenerationResult(
-            text='{"score":10,"explanation":"absolute"}',
+            text='{"score":4,"explanation":"absolute"}',
             provider="test",
             requested_model=model,
             effective_model=model,
@@ -1774,7 +1818,7 @@ def test_gemini_incomplete_reads_use_bounded_rubric_free_retries(
             if always_fail or attempts[self.prompt] == 1:
                 raise http.client.IncompleteRead(b"partial response")
             properties = self.body["generationConfig"]["responseJsonSchema"]["properties"]
-            verdict = ({"score": 10, "explanation": "absolute"} if "score" in properties
+            verdict = ({"score": 4, "explanation": "absolute"} if "score" in properties
                        else {"preferred_response": "response_B", "explanation": "pair"})
             return json.dumps({
                 "candidates": [{"content": {"parts": [{"text": json.dumps(verdict)}]}}],
@@ -1844,7 +1888,7 @@ def test_rubric_free_runner_executes_one_judgment_per_semantic_request(
         schema_name = request.schema_name
         calls.append(schema_name)
         text = (
-            '{"score":10,"explanation":"absolute"}'
+            '{"score":4,"explanation":"absolute"}'
             if schema_name == "rubric_free_absolute_artifact_quality"
             else '{"preferred_response":"response_B","explanation":"pair"}'
         )
@@ -1979,7 +2023,8 @@ def test_rubric_free_runner_executes_one_judgment_per_semantic_request(
     tampered_summary = json.loads(
         (output / "absolute_score" / "summary.json").read_text()
     )
-    assert tampered_summary["records"][0]["verdict"]["score"] == 10
+    assert tampered_summary["records"][0]["verdict"]["score"] == 50
+    assert tampered_summary["records"][0]["raw_verdict"]["score"] == 4
     tampered_summary["records"][0]["verdict"]["score"] = 90
     (output / "absolute_score" / "summary.json").write_text(
         json.dumps(tampered_summary)
@@ -1989,7 +2034,8 @@ def test_rubric_free_runner_executes_one_judgment_per_semantic_request(
     repaired_summary = json.loads(
         (output / "absolute_score" / "summary.json").read_text()
     )
-    assert repaired_summary["records"][0]["verdict"]["score"] == 10
+    assert repaired_summary["records"][0]["verdict"]["score"] == 50
+    assert repaired_summary["records"][0]["raw_verdict"]["score"] == 4
 
     rejected_output = tmp_path / "rejected-rubric_free_evaluation-output"
     rejected_experiment = SimpleNamespace(

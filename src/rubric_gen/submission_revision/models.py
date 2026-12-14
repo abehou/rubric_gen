@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
 
-from rubric_gen.runtime.agents.models import AgentRunConfig
+from rubric_gen.runtime.agents.models import AgentRunConfig, ModelProviderConfig
 from rubric_gen.submission_revision.prompts import PromptProfile
 from rubric_gen.runtime.agents.sessions import SolverSessionDriver
 from rubric_gen.submission_revision.feedback import FeedbackPolicy
@@ -58,6 +58,7 @@ class SubmissionRevisionConfig:
     rubric_dropout_rate: float = 0.0
     randomization_seed: int = 0
     rubric_proposer_model: str = "gpt-5.6-luna"
+    rubric_proposer_provider: ModelProviderConfig | None = None
     rubric_proposer_reasoning_effort_by_stage: tuple[tuple[str, str], ...] = ()
     review: str = "trace"
     judge_model: str | None = None
@@ -183,9 +184,9 @@ class SubmissionRevisionConfig:
         }
         if set(stage_efforts) - allowed_stages:
             raise ValueError("rubric proposer reasoning policy has unknown stages")
-        if any(value not in {"low", "high"} for value in stage_efforts.values()):
+        if any(value not in {"low", "high", "xhigh"} for value in stage_efforts.values()):
             raise ValueError(
-                "rubric proposer stage reasoning effort must be low or high"
+                "rubric proposer stage reasoning effort must be low, high, or xhigh"
             )
 
     def judge_config(self) -> SubmissionJudgeConfig:

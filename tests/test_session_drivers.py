@@ -271,9 +271,9 @@ def test_codex_adapter_mounts_its_sandbox_helpers_read_only(
         package_root
         / "node_modules"
         / "@openai"
-        / "codex-linux-x64"
+        / ("codex-darwin-arm64" if sys.platform == "darwin" else "codex-linux-x64")
         / "vendor"
-        / "x86_64-unknown-linux-musl"
+        / ("aarch64-apple-darwin" if sys.platform == "darwin" else "x86_64-unknown-linux-musl")
         / "bin"
         / "codex"
     )

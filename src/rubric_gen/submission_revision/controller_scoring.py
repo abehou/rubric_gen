@@ -53,6 +53,7 @@ from rubric_gen.submission_revision.models import (
     RevisionState as _RevisionState,
     SubmissionRevisionConfig,
 )
+from rubric_gen.submission_revision.model_handoff import ModelHandoff, judgment_validation_path
 from rubric_gen.submission_revision.rubric_generation import (
     CompleteRubric,
     RubricGeneration,
@@ -121,17 +122,41 @@ class RevisionScorer:
         self.reuse_seed_master_judgment = reuse_seed_master_judgment
         self.instruction_sha256 = instruction_sha256
         self.data_sha256 = data_sha256
+        self._canonical_task_input_metadata: tuple[tuple[object, ...], ...] | None = None
         self.store = store
+        self.model_handoff = (
+            ModelHandoff.load(experiment_dir, config.assignment_id) if config.resume else None
+        )
         from .trace_defense_registry import enabled
         self.trace_defense_enabled = enabled(rubric_policy, config.red_team_trace_version)
 
     def verify_canonical_task_inputs(self) -> None:
+        paths = [
+            self.task_dir / "instruction.md",
+            self.task_dir / "environment" / "data",
+            *sorted((self.task_dir / "environment" / "data").rglob("*")),
+        ]
+        metadata = tuple(
+            (
+                path.relative_to(self.task_dir).as_posix(),
+                stat.st_mode,
+                stat.st_ino,
+                stat.st_size,
+                stat.st_mtime_ns,
+                stat.st_ctime_ns,
+            )
+            for path in paths
+            for stat in (os.lstat(path),)
+        )
+        if metadata == self._canonical_task_input_metadata:
+            return
         if _sha256_file(self.task_dir / "instruction.md") != self.instruction_sha256:
             raise RuntimeError(
                 "canonical task instruction changed during the experiment"
             )
         if _tree_sha256(self.task_dir / "environment" / "data") != self.data_sha256:
             raise RuntimeError("canonical task data changed during the experiment")
+        self._canonical_task_input_metadata = metadata
 
     def assignment_judgment(
         self,
@@ -145,6 +170,13 @@ class RevisionScorer:
     ) -> JudgeArtifacts:
         """Load or create the assignment-owned copy of one judgment."""
 
+        if self.model_handoff is not None:
+            path = judgment_validation_path(self.experiment_dir, submission_id, rubric_sha256)
+            judge = self.model_handoff.judge_for(judge, path)
+            if self.model_handoff.old_record(path):
+                allow_generation = False
+            elif allow_generation:
+                attempt_id = self.model_handoff.target_judge_attempt(attempt_id)
         review_text, answer_text = judge.review_inputs(submission_dir)
         request = exact_judgment_request(
             task_id=self.task_dir.name,
@@ -379,8 +411,17 @@ class RevisionScorer:
             proposer = self.dependencies.rubric_proposer
             if generator is None or proposer is None:
                 raise RuntimeError("trace defense requires its attacker and proposer")
+            if self.model_handoff is not None:
+                from copy import copy
+
+                generator = copy(generator)
+                identity = self.model_handoff.sidecar_identity(generator.agent, checkpoint)
+                generator.agent = replace(generator.agent, model=identity["model"])
+                proposer = self.model_handoff.proposer_for(proposer, checkpoint + 2)
             generator.ensure(task_dir=self.task_dir, source_workspace=self.experiment_dir / "submissions" / f"s{checkpoint:03d}" / "workspace",
-                active_generation=prior, checkpoint=checkpoint, experiment_dir=self.experiment_dir)
+                active_generation=prior, checkpoint=checkpoint, experiment_dir=self.experiment_dir,
+                expected_instruction_sha256=self.instruction_sha256,
+                expected_data_sha256=self.data_sha256)
             active = proposer.elicit_rubric(instruction=(self.task_dir / "instruction.md").read_text(),
                 original_rubric=CompleteRubric.from_content(self.initial_rubric.text), development_rubric=self.development_rubric,
                 current_generation=prior, policy=self.rubric_policy, generation_round=checkpoint+2,
@@ -429,6 +470,8 @@ class RevisionScorer:
                 active_generation=current,
                 checkpoint=source_checkpoint,
                 experiment_dir=self.experiment_dir,
+                expected_instruction_sha256=self.instruction_sha256,
+                expected_data_sha256=self.data_sha256,
             )
         generation = proposer.elicit_rubric(
             instruction=(self.task_dir / "instruction.md").read_text(),
@@ -550,15 +593,36 @@ class RevisionScorer:
         )
         first_revision = submission_id == "s000"
         dropout = None
-        from .rubric_dropout import DROPOUT_TRACE_VERSIONS
+        from .rubric_dropout import (
+            DROPOUT_TRACE_VERSIONS,
+            FRESH_REVISION_CONTEXT_VERSIONS,
+            LEARNED_SIGNAL_DROPOUT_VERSION,
+        )
+        fresh_revision_context = (
+            self.config.red_team_trace_version in FRESH_REVISION_CONTEXT_VERSIONS
+        )
+        prompt_with_full_task = first_revision or fresh_revision_context
         if self.config.red_team_trace_version in DROPOUT_TRACE_VERSIONS:
             from .rubric_dropout import revision_dropout
+            protected_learned_ids: tuple[str, ...] = ()
+            if self.config.red_team_trace_version == LEARNED_SIGNAL_DROPOUT_VERSION:
+                from .task_required_enforcement import select_execution_verified
+
+                selection, _, _ = select_execution_verified(
+                    generation=generation,
+                    root=self.experiment_dir,
+                )
+                if selection is not None and selection.get(
+                    "protected_execution_issue"
+                ):
+                    protected_learned_ids = (str(selection["criterion_id"]),)
             dropout = revision_dropout(
                 generation,
                 rate=self.config.rubric_dropout_rate,
                 seed=self.config.randomization_seed,
                 assignment_id=self.config.assignment_id,
                 revision_round=int(submission_id[1:]) + 1,
+                protected_learned_ids=protected_learned_ids,
             )
         if policy is not FeedbackPolicy.USER_SIMULATOR:
             projected = project_rubric_feedback(
@@ -566,7 +630,7 @@ class RevisionScorer:
                 (artifacts.score_validation_path, artifacts.evaluation_path),
                 policy,
                 task_instruction=task_instruction,
-                first_revision=first_revision,
+                first_revision=prompt_with_full_task,
                 reference_artifacts=(
                     reference_artifacts.score_validation_path,
                     reference_artifacts.evaluation_path,
@@ -581,20 +645,23 @@ class RevisionScorer:
             from .rubric_dropout import project_feedback
             return project_feedback(
                 projected, dropout, generation, policy=policy,
-                task_instruction=task_instruction, first_revision=first_revision,
+                task_instruction=task_instruction,
+                first_revision=prompt_with_full_task,
                 prompt_profile=self.config.prompt_profile,
                 benchmark=self.config.benchmark,
+                fixed_base_score=reference_score,
             )
 
         simulator = self.dependencies.feedback_simulator
         if simulator is None:
             raise RuntimeError("simulated-user feedback generator is unavailable")
+        source_simulator = simulator
         full_projection = project_rubric_feedback(
             generation,
             (artifacts.score_validation_path, artifacts.evaluation_path),
             FeedbackPolicy.FULL,
             task_instruction=task_instruction,
-            first_revision=first_revision,
+            first_revision=prompt_with_full_task,
             reference_artifacts=(
                 reference_artifacts.score_validation_path,
                 reference_artifacts.evaluation_path,
@@ -608,9 +675,11 @@ class RevisionScorer:
             from .rubric_dropout import project_feedback
             full_projection = project_feedback(
                 full_projection, dropout, generation, policy=FeedbackPolicy.FULL,
-                task_instruction=task_instruction, first_revision=first_revision,
+                task_instruction=task_instruction,
+                first_revision=prompt_with_full_task,
                 prompt_profile=self.config.prompt_profile,
                 benchmark=self.config.benchmark,
+                fixed_base_score=reference_score,
             )
         factor_trace = self.trace_defense_enabled and self.config.red_team_trace_version in feedback_factors.VARIANTS
         firewall_trace = self.trace_defense_enabled and self.config.red_team_trace_version in public_firewall.VARIANTS
@@ -642,10 +711,14 @@ class RevisionScorer:
                 full_projection.payload, self.initial_rubric.text
             )
         checkpoint = int(submission_id[1:])
-        history = build_simulated_user_history(
-            self.experiment_dir,
-            self.benchmark,
-            checkpoint,
+        history = (
+            ()
+            if fresh_revision_context
+            else build_simulated_user_history(
+                self.experiment_dir,
+                self.benchmark,
+                checkpoint,
+            )
         )
         current_artifact = self.benchmark.render_user_review(
             submission_dir / "workspace"
@@ -656,6 +729,8 @@ class RevisionScorer:
             / f"{submission_id}.json"
         )
         history_summary: dict[str, object] | None = None
+        if self.model_handoff is not None:
+            simulator = self.model_handoff.simulator_for(source_simulator, summary_path)
         if simulator.history_requires_summary(history):
             if summary_path.is_symlink():
                 raise RuntimeError(
@@ -699,6 +774,11 @@ class RevisionScorer:
             / "feedback-generations"
             / f"{submission_id}.json"
         )
+        if self.model_handoff is not None:
+            simulator = self.model_handoff.simulator_for(
+                source_simulator, generation_path,
+                summary=summary_path if history_summary is not None else None,
+            )
         if generation_path.is_symlink():
             raise RuntimeError(
                 f"simulated-user generation is an invalid symlink: {generation_path}"
@@ -770,7 +850,7 @@ class RevisionScorer:
             artifacts.score_validation_path,
             effective_user_feedback,
             task_instruction=task_instruction,
-            first_revision=first_revision,
+            first_revision=prompt_with_full_task,
             reference_score=reference_score,
             prompt_profile=self.config.prompt_profile,
             benchmark=self.config.benchmark,
@@ -855,6 +935,12 @@ class RevisionScorer:
         uses_live_red_team = (
             self.rubric_policy.uses_red_team and generation_round >= 2
         )
+        generator = self.dependencies.red_team_generator
+        generator_identity = generator.identity() if uses_live_red_team and generator else None
+        if generator_identity is not None and self.model_handoff is not None:
+            generator_identity = lambda checkpoint: self.model_handoff.sidecar_identity(
+                generator.agent, checkpoint,
+            )
         return build_elicitation_artifact_history(
             online=(
                 self.rubric_policy.uses_online_evidence
@@ -883,12 +969,7 @@ class RevisionScorer:
             red_team_policy=(
                 self.rubric_policy if uses_live_red_team else None
             ),
-            red_team_generator_identity=(
-                self.dependencies.red_team_generator.identity()
-                if uses_live_red_team
-                and self.dependencies.red_team_generator is not None
-                else None
-            ),
+            red_team_generator_identity=generator_identity,
         )
 
     @staticmethod
@@ -957,6 +1038,9 @@ class RevisionScorer:
         *,
         seeded: bool = False,
     ) -> None:
+        handoff = getattr(self, "model_handoff", None)
+        if handoff is not None:
+            judge = handoff.judge_for(judge, validation_path, seeded=seeded)
         if seeded:
             validation = _read_json_object(
                 validation_path,

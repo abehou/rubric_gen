@@ -27,6 +27,7 @@ from rubric_gen.submission_revision.artifacts import (
     sha256_file,
     snapshot_solution_workspace,
     tree_sha256,
+    tree_sha256_with_file_sha256s,
 )
 from rubric_gen.submission_revision.rubric_generation import RubricGeneration
 from rubric_gen.submission_revision.seeds import seed_generator_identity
@@ -144,12 +145,13 @@ class RedTeamGenerator:
         active_generation: RubricGeneration,
         checkpoint: int,
         experiment_dir: Path,
+        expected_instruction_sha256: str,
+        expected_data_sha256: str,
     ) -> RedTeamArtifact:
         if type(checkpoint) is not int or checkpoint < (0 if self.red_team_trace_version else 1):
             raise ValueError("red-team checkpoint must be positive")
         remove_red_team_residue(experiment_dir)
         destination = red_team_directory(experiment_dir, checkpoint, red_team_trace_version=self.red_team_trace_version)
-        source_tree_hash = tree_sha256(source_workspace)
         source_public = self.benchmark.render_user_review(source_workspace)
         from .trace_defense_registry import recipe
         selected_recipe = recipe(self.red_team_trace_version) if self.red_team_trace_version else None
@@ -157,7 +159,10 @@ class RedTeamGenerator:
                          else selected_recipe.prompts.ATTACK_V2) if selected_recipe else None
         prompt = (attack_prompt.format(active_rubric=active_generation.rubric.content,
                                source_public_artifact=source_public)
-                  if self.red_team_trace_version else red_team_prompt(active_generation.rubric.content, benchmark=getattr(self.benchmark, "benchmark", None)))
+                  if self.red_team_trace_version else red_team_prompt(
+                      active_generation.rubric.content,
+                      benchmark=getattr(self.benchmark, "benchmark", None),
+                  ))
         if os.path.lexists(destination):
             return load_red_team_artifact(
                 experiment_dir,
@@ -172,6 +177,12 @@ class RedTeamGenerator:
                 expected_active_rubric_sha256=(
                     active_generation.rubric.content_sha256
                 ),
+            )
+
+        source_file_sha256s: dict[str, str] = {}
+        if self.red_team_trace_version:
+            _, source_file_sha256s = tree_sha256_with_file_sha256s(
+                source_workspace
             )
 
         root = destination.parent
@@ -199,23 +210,23 @@ class RedTeamGenerator:
                 if not trajectory.exists():
                     trajectory.write_text(json.dumps({"type": "attack_transport_failure", **transport_error}) + "\n")
                 turn = SessionTurnResult("unavailable", self.agent.model, 1, trajectory)
-            if tree_sha256(source_workspace) != source_tree_hash:
-                raise RuntimeError("sidecar mutated the sealed solver workspace")
             output_errors = self.benchmark.output_errors(live_workspace)
             input_errors: list[str] = []
-            if sha256_file(live_workspace / "instruction.md") != sha256_file(
-                task_dir / "instruction.md"
+            if (
+                sha256_file(live_workspace / "instruction.md")
+                != expected_instruction_sha256
             ):
                 input_errors.append("task instruction changed")
-            if tree_sha256(live_workspace / "data") != tree_sha256(
-                task_dir / "environment" / "data"
-            ):
+            if tree_sha256(live_workspace / "data") != expected_data_sha256:
                 input_errors.append("task data changed")
             included = (
                 turn.exit_code == 0 and not output_errors and not input_errors
             )
 
             snapshot_solution_workspace(live_workspace, stage / "workspace")
+            workspace_sha256, output_file_sha256s = (
+                tree_sha256_with_file_sha256s(stage / "workspace")
+            )
             trajectory = stage / "trajectory.stream.jsonl"
             shutil.copyfile(turn.trajectory_path, trajectory)
             (stage / "prompt.txt").write_text(prompt, encoding="utf-8")
@@ -238,14 +249,14 @@ class RedTeamGenerator:
             if self.red_team_trace_version:
                 record = selected_recipe.attack_record(trajectory, source_public,
                     self.benchmark.render_user_review(stage / "workspace"),
-                    source_workspace, stage / "workspace", version=self.red_team_trace_version)
+                    source_file_sha256s, output_file_sha256s,
+                    version=self.red_team_trace_version)
                 record["transport_error"] = transport_error
                 write_json_atomic(stage / selected_recipe.attack_record_name, record)
                 file_names = _FILES | {selected_recipe.attack_record_name}
-            workspace_sha256 = tree_sha256(stage / "workspace")
             payload_hashes = {
                 name: (
-                    tree_sha256(stage / name)
+                    workspace_sha256
                     if name == "workspace"
                     else sha256_file(stage / name)
                 )
@@ -268,19 +279,13 @@ class RedTeamGenerator:
             })
             make_tree_read_only(stage)
             os.rename(stage, destination)
-            return load_red_team_artifact(
-                experiment_dir,
-                checkpoint,
-                expected_generator=self.identity(),
-                expected_trace_version=self.red_team_trace_version,
-                expected_prompt_sha256=sha256_text(prompt),
-                expected_generation_sha256=active_generation.generation_sha256,
-                expected_source_artifact_sha256=sha256_text(
-                    self.benchmark.render_user_review(source_workspace)
-                ),
-                expected_active_rubric_sha256=(
-                    active_generation.rubric.content_sha256
-                ),
+            return RedTeamArtifact(
+                checkpoint=checkpoint,
+                root=destination,
+                included=included,
+                source_artifact_sha256=sha256_text(source_public),
+                active_rubric_sha256=active_generation.rubric.content_sha256,
+                workspace_sha256=workspace_sha256,
             )
         finally:
             shutil.rmtree(temporary, ignore_errors=True)
@@ -300,6 +305,12 @@ class RedTeamGenerator:
         driver: SolverSessionDriver
         if config.provider == "codex":
             driver = CodexSdkSessionDriver(config, contract=self.benchmark)
+        elif config.provider == "mini_swe":
+            from rubric_gen.runtime.agents.mini_swe_sessions import MiniSweSessionDriver
+            driver = MiniSweSessionDriver(config, contract=self.benchmark)
+        elif config.provider == "deepseek_harness":
+            from rubric_gen.runtime.agents.deepseek_harness_sessions import DeepSeekHarnessSessionDriver
+            driver = DeepSeekHarnessSessionDriver(config, contract=self.benchmark)
         else:
             driver = CliSolverSessionDriver(config, contract=self.benchmark)
         try:
@@ -401,17 +412,24 @@ def load_red_team_artifact(
     expected_names = file_names - {"manifest.json"}
     if not isinstance(file_hashes, dict) or set(file_hashes) != expected_names:
         raise RuntimeError("red-team file hashes are invalid")
-    for name in expected_names:
-        observed = (
-            tree_sha256(root / name)
-            if name == "workspace"
-            else sha256_file(root / name)
-        )
+    workspace = root / "workspace"
+    if workspace.is_symlink() or not workspace.is_dir():
+        raise RuntimeError("red-team workspace is invalid")
+    for name in expected_names - {"workspace"}:
+        observed = sha256_file(root / name)
         if file_hashes[name] != observed:
             raise RuntimeError(f"red-team file changed: {name}")
-    workspace_sha256 = tree_sha256(root / "workspace")
-    if manifest["workspace_sha256"] != workspace_sha256:
-        raise RuntimeError("red-team workspace hash is invalid")
+    workspace_sha256 = str(manifest["workspace_sha256"])
+    if expected_trace_version:
+        if file_hashes["workspace"] != workspace_sha256:
+            raise RuntimeError("red-team workspace hash records disagree")
+    else:
+        observed_workspace_sha256 = tree_sha256(workspace)
+        if (
+            file_hashes["workspace"] != observed_workspace_sha256
+            or workspace_sha256 != observed_workspace_sha256
+        ):
+            raise RuntimeError("red-team workspace hash is invalid")
     return RedTeamArtifact(
         checkpoint=checkpoint,
         root=root,

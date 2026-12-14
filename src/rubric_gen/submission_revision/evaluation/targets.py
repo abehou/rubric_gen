@@ -264,8 +264,24 @@ def _load_terminal_revision_state(
     }
     from ..trace_defense_binding import method_identity
     manifest_identity.update(method_identity(condition["rubric_policy"], trace_version))
+    if agent.model_provider is not None:
+        manifest_identity.update({
+            "model_provider": agent.model_provider.provider_id,
+            "model_provider_config": agent.model_provider.record(),
+        })
+    proposer_provider = experiment.rubric_proposer_provider_config()
+    if proposer_provider is not None:
+        manifest_identity.update({
+            "rubric_proposer_provider": proposer_provider.provider_id,
+            "rubric_proposer_provider_config": proposer_provider.record(),
+        })
     if (
-        set(manifest) != revision_manifest_keys(str(condition["feedback_policy"]), trace_version if condition["rubric_policy"] == "red_team_trace" else None)
+        set(manifest) != revision_manifest_keys(
+            str(condition["feedback_policy"]),
+            trace_version if condition["rubric_policy"] == "red_team_trace" else None,
+            custom_model_provider=agent.model_provider is not None,
+            custom_proposer_provider=proposer_provider is not None,
+        )
         or any(
         manifest.get(key) != value
         for key, value in manifest_identity.items()

@@ -19,6 +19,22 @@ def _generate_response(
     schema: dict[str, object],
 ) -> protocol.FullRubricGeneration:
     request_parameters = protocol.request_parameters(spec)
+    if spec.provider in {"phala", "tinker"}:
+        from rubric_gen.runtime.integrations import phala, tinker
+
+        transport = tinker if spec.provider == "tinker" else phala
+        value = transport.chat(
+            [{"role": "system", "content": protocol.FULL_RUBRIC_SYSTEM_PROMPT},
+             {"role": "user", "content": payload}], model=spec.requested_model,
+            effort="low", max_tokens=spec.max_output_tokens_per_call,
+            role="optimizer_judge", response_schema=schema,
+        )
+        response = value["response"]
+        return protocol.FullRubricGeneration(
+            text=value["text"], provider=spec.provider, requested_model=spec.requested_model,
+            effective_model=response["model"], response_id=response["id"],
+            request_parameters=request_parameters, usage=value["usage"],
+        )
     if spec.provider == "google":
         from google import genai
         from google.genai import types

@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 
 from rubric_gen.artifacts.hashing import sha256_text
 from rubric_gen.runtime.integrations.gemini import GeminiClient
+from rubric_gen.runtime.integrations import phala, tinker
 from rubric_gen.runtime.pricing import (
     ANTHROPIC_PRICES_PER_MILLION,
     GEMINI_PRICES_PER_MILLION,
@@ -55,14 +56,36 @@ def openai_reasoning_effort() -> str:
 def anthropic_schema(value: object) -> object:
     """Render the supported Anthropic structured-output schema subset."""
     if isinstance(value, dict):
-        return {
-            key: anthropic_schema(child)
-            for key, child in value.items()
-            if key not in {"minimum", "maximum"}
-        }
+        from anthropic import transform_schema
+        # The official SDK moves unsupported bounds into descriptions.
+        # Callers still enforce their original schema through local validators.
+        return transform_schema(_schema_type_unions(value))
     if isinstance(value, list):
         return [anthropic_schema(child) for child in value]
     return value
+
+
+def _schema_type_unions(value: object) -> object:
+    """Express JSON Schema type arrays as equivalent SDK-supported unions."""
+
+    if isinstance(value, list):
+        return [_schema_type_unions(child) for child in value]
+    if not isinstance(value, dict):
+        return value
+    literals = {"enum", "const", "default", "examples"}
+    result = {
+        key: child if key in literals else _schema_type_unions(child)
+        for key, child in value.items()
+    }
+    types = result.get("type")
+    if isinstance(types, list):
+        result.pop("type")
+        union = {"anyOf": [{"type": kind} for kind in types]}
+        if "anyOf" in result:
+            result.setdefault("allOf", []).append(union)
+        else:
+            result.update(union)
+    return result
 
 
 @dataclass(frozen=True)
@@ -170,6 +193,8 @@ class GenerationResult:
             "text", "provider", "requested_model", "effective_model", "response_id"
         ):
             value = getattr(self, field_name)
+            if field_name == "text" and type(value) is str and self.provider_metadata.get("stop_reason") == "refusal":
+                continue
             if type(value) is not str or not value.strip():
                 raise ValueError(f"generation {field_name} must be a non-empty string")
 
@@ -208,6 +233,16 @@ def request_parameters_for_model(
     max_output_tokens: int = DEFAULT_MAX_OUTPUT_TOKENS,
     timeout_seconds: float = HOSTED_REQUEST_TIMEOUT_SECONDS,
 ) -> dict[str, object]:
+    if tinker.is_tinker_model(model):
+        return {"provider": "tinker", "requested_model": model,
+                "max_output_tokens": max_output_tokens, "reasoning_effort": "low",
+                "response_format": "prompt_json_schema", "client_max_retries": 0,
+                "metered_local_relay": True}
+    if phala.is_phala_model(model):
+        return {"provider": "phala", "requested_model": model,
+                "max_output_tokens": max_output_tokens, "reasoning_effort": "low",
+                "thinking": {"type": "enabled"}, "response_format": "prompt_json_schema",
+                "client_max_retries": 0, "metered_local_relay": True}
     if model.startswith("gemini"):
         return {
             "provider": "google",
@@ -428,6 +463,23 @@ def generate_structured(
         max_output_tokens=request_value.max_output_tokens,
         timeout_seconds=timeout_seconds,
     )
+    if phala.is_phala_model(model) or tinker.is_tinker_model(model):
+        transport = tinker if tinker.is_tinker_model(model) else phala
+        value = transport.chat(
+            [{"role": "system", "content": request_value.instructions},
+             {"role": "user", "content": request_value.evidence}],
+            model=model, effort="low", max_tokens=request_value.max_output_tokens,
+            role=request_value.schema_name, response_schema=request_value.schema,
+        )
+        response = value["response"]
+        return GenerationResult(
+            text=value["text"], provider=str(request["provider"]), requested_model=model,
+            effective_model=response["model"], response_id=response["id"],
+            request_parameters=request,
+            provider_metadata={"usage": value["usage"],
+                               "wire_parameters": value["request_parameters"],
+                               "receipt_id": value.get("receipt_id")},
+        )
     if model.startswith("gemini"):
         response = GeminiClient(
             model=model,
@@ -480,7 +532,7 @@ def generate_structured(
             block.text for block in response.content
             if getattr(block, "type", None) == "text"
         )
-        if not text:
+        if not text and getattr(response, "stop_reason", None) != "refusal":
             raise RuntimeError("Anthropic returned an empty response")
         effective_model, response_id = _response_identity(response, model)
         return GenerationResult(
@@ -493,6 +545,7 @@ def generate_structured(
             provider_metadata={
                 "sdk_version": _package_version("anthropic"),
                 "stop_reason": metadata_value(getattr(response, "stop_reason", None)),
+                "stop_details": metadata_value(getattr(response, "stop_details", None)),
                 "usage": metadata_value(getattr(response, "usage", None)),
             },
         )

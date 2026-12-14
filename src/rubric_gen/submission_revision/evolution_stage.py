@@ -1,6 +1,7 @@
 """Bounded proposer invocation, validation repair, and successful-call reuse."""
 from collections.abc import Callable
 import time
+from rubric_gen.runtime.failures import retry_after
 from rubric_gen.submission_revision.evolution_cache import ValidatedProposerCache
 from rubric_gen.submission_revision.evolution_provider import ProviderContract, StructuredProviderOutput, RubricProposerProviderError, RubricProposerInputLimitError
 from rubric_gen.submission_revision.evolution_validation import ValidationStageResult
@@ -52,15 +53,17 @@ def run_stage(
             provider_failures += 1
             status = getattr(exc, "status_code", None)
             code = getattr(exc, "code", None)
+            delay = retry_after(exc, provider_failures)
             permanent = (status in {400, 401, 403, 404, 422}
-                         or code in {"insufficient_quota", "invalid_api_key"})
+                         or code in {"insufficient_quota", "invalid_api_key"}
+                         or (status == 429 and delay > 60))
             if permanent or provider_failures > PROVIDER_FAILURE_MAX_RETRIES:
                 raise RubricProposerProviderError(
                     f"Rubric proposer stage {stage} failed after {attempt} "
                     f"attempts ({provider_failures} provider failures; "
                     f"last error: {type(exc).__name__})"
                 ) from exc
-            time.sleep(min(0.5 * (2 ** (provider_failures - 1)), 8.0))
+            time.sleep(delay)
             continue
         validated_responses += 1
         try:
@@ -81,4 +84,3 @@ def run_stage(
             (repair or "invalid structured response").split()
         ),
     )
-

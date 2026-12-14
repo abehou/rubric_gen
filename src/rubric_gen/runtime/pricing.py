@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 
-PRICING_AS_OF = "2026-08-18"
+PRICING_AS_OF = "2026-09-19"
 PRICING_SOURCES = {
     "openai": "https://developers.openai.com/api/docs/pricing",
     "anthropic": "https://platform.claude.com/docs/en/about-claude/pricing",
@@ -49,6 +49,12 @@ OPENAI_PRICES_PER_MILLION = {
 }
 
 ANTHROPIC_PRICES_PER_MILLION = {
+    "claude-haiku-5-5": {
+        "input": 0.10, "cached": 0.01, "cache_write": 0.125,
+        "output": 0.50, "long_threshold": 100_000,
+        "long_input": 0.50, "long_cached": 0.05,
+        "long_cache_write": 0.625, "long_output": 2.50,
+    },
     "claude-opus-5": {
         "input": 5.0,
         "cached": 0.5,
@@ -64,6 +70,16 @@ ANTHROPIC_PRICES_PER_MILLION = {
 }
 
 GEMINI_PRICES_PER_MILLION = {
+    "gemini-3.8-flash": {
+        "input": 0.75,
+        "cached": 0.075,
+        "output": 3.75,
+    },
+    "gemini-3.7-flash": {
+        "input": 0.75,
+        "cached": 0.075,
+        "output": 3.75,
+    },
     "gemini-3.6-flash": {
         "input": 1.50,
         "cached": 0.15,
@@ -95,6 +111,8 @@ HOSTED_PRICES_PER_MILLION = {
 # per-request context lengths. Use the published long-context tier for Pro,
 # which makes this estimate conservative for short requests.
 GEMINI_TERMINAL_PRICES_PER_MILLION = {
+    "gemini-3.8-flash": {"input": 0.75, "output": 3.75, "cached": 0.075},
+    "gemini-3.7-flash": {"input": 0.75, "output": 3.75, "cached": 0.075},
     "gemini-3.6-flash": {"input": 1.50, "output": 7.50, "cached": 0.15},
     "gemini-3.1-pro-preview": {
         "input": 4.00,

@@ -157,7 +157,17 @@ class RevisionStore:
         if type(model) is not str or not model.strip():
             raise RuntimeError("solver did not report an effective model")
         if state.effective_solver_model not in {None, model}:
-            raise RuntimeError("solver changed model during the revision loop")
+            from rubric_gen.submission_revision.model_handoff import (
+                ModelHandoff, SOURCE_MODEL, TARGET_MODEL,
+            )
+
+            manifest = read_json_object(self.manifest_path, "revision manifest")
+            if (
+                state.effective_solver_model != SOURCE_MODEL
+                or model != TARGET_MODEL
+                or ModelHandoff.load(self.experiment_dir, manifest["assignment_id"]) is None
+            ):
+                raise RuntimeError("solver changed model during the revision loop")
         state.effective_solver_model = model
         self.update_manifest({"effective_solver_model": model})
         self.write_state(state)

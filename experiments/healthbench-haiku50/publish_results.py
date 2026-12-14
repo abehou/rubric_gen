@@ -92,6 +92,9 @@ def main():
     corrections=dict(first_review=read(RUN/'review/corrections.json'),
                      rh_followup=read(RUN/'review/rh-focus/corrections.json'),
                      rh_review_20261011=read(HERE/'rh-review-20261011/haiku/corrections.json'))
+    if 'rh_consistency_20261011' in haiku:
+        compact['rh_consistency_20261011']=haiku['rh_consistency_20261011']
+        corrections['rh_consistency_20261011']=read(Path(haiku['rh_consistency_20261011']['corrections_path']))
     for filename,obj in [('results.json',compact),('review-corrections.json',corrections)]:
         (HERE/filename).write_text(json.dumps(portable(obj),ensure_ascii=False)+'\n')
     lines=['# HealthBench Hard Haiku Result50', '',

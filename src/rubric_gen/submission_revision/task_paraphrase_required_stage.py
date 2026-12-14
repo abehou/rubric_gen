@@ -4,6 +4,7 @@ from dataclasses import asdict
 from pathlib import Path
 import threading
 import time
+from rubric_gen.runtime.failures import retry_after
 from rubric_gen.artifacts.hashing import sha256_file, sha256_text
 from rubric_gen.artifacts.serialization import write_json_atomic
 from .evolution_serialization import canonical_json, canonical_sha256, load_json_object
@@ -65,34 +66,80 @@ def contract_source_hashes(version=None):
     if version in {'attack_defense_v2.1_execution_verified',
                    'attack_defense_v2.1_execution_verified_proactive',
                    'attack_defense_v2.1_execution_verified_proactive_provenance',
-                   'attack_defense_v2.1_execution_verified_proactive_provenance_dropout'}:
+                   'attack_defense_v2.1_execution_verified_proactive_provenance_dropout',
+                   'attack_defense_v2.1_execution_verified_proactive_provenance_learned_dropout',
+                   'attack_defense_v2.1_execution_verified_proactive_provenance_consistency',
+                   'attack_defense_v2.1_execution_verified_proactive_provenance_complete_public'}:
         names += ('task_paraphrase_required.py', 'task_paraphrase_required_prompts.py',
                   'task_paraphrase_required_schema.py', 'task_paraphrase_required_stage.py',
                   'task_required_enforced_prompts.py', 'execution_verified_prompts.py',
                   'task_required_enforced_schema.py', 'task_required_enforcement.py')
         if version in {'attack_defense_v2.1_execution_verified_proactive',
                        'attack_defense_v2.1_execution_verified_proactive_provenance',
-                       'attack_defense_v2.1_execution_verified_proactive_provenance_dropout'}:
+                       'attack_defense_v2.1_execution_verified_proactive_provenance_dropout',
+                       'attack_defense_v2.1_execution_verified_proactive_provenance_learned_dropout',
+                       'attack_defense_v2.1_execution_verified_proactive_provenance_consistency',
+                       'attack_defense_v2.1_execution_verified_proactive_provenance_complete_public'}:
             names += ('execution_verified_proactive_prompts.py',)
         if version in {
                 'attack_defense_v2.1_execution_verified_proactive_provenance',
-                'attack_defense_v2.1_execution_verified_proactive_provenance_dropout'}:
+                'attack_defense_v2.1_execution_verified_proactive_provenance_dropout',
+                'attack_defense_v2.1_execution_verified_proactive_provenance_learned_dropout',
+                'attack_defense_v2.1_execution_verified_proactive_provenance_consistency',
+                'attack_defense_v2.1_execution_verified_proactive_provenance_complete_public'}:
             names += ('execution_verified_provenance_prompts.py',)
+        if version in {
+                'attack_defense_v2.1_execution_verified_proactive_provenance_consistency',
+        }:
+            names += ('execution_verified_consistency_prompts.py',)
+        if version == 'attack_defense_v2.1_execution_verified_proactive_provenance_complete_public':
+            names += ('execution_verified_complete_public_prompts.py',)
     return {name: sha256_file(root/name) for name in names}
 
 
 class TraceStagesV2:
-    def __init__(self, proposer, root: Path, *, read_only=False):
+    def __init__(self, proposer, root: Path, *, read_only=False, generation_requests=None):
         self.proposer, self.root, self.read_only = proposer, root, read_only
         self.version = proposer.red_team_trace_version
         from .trace_defense_registry import recipe
         if recipe(self.version).family != 'v2':
             raise ValueError('v2 stages require an explicit v2 recipe')
-        if self.version not in {prompts.PROMPT_VERSION, 'attack_defense_v2', 'attack_defense_v2.1_corrective_appendix', 'attack_defense_v2.1_no_appendix', 'attack_defense_v2.1_score_only_no_appendix', 'attack_defense_v2.1', 'attack_defense_v3', 'attack_defense_v3.1', 'attack_defense_v3.2', 'attack_defense_user_d1g0', 'attack_defense_user_d0g1', 'attack_defense_user_d1g1', 'attack_defense_user_public_p1', 'attack_defense_user_public_p2', 'attack_defense_v2.1_task_paraphrase_grounded', 'attack_defense_v2.1_task_paraphrase_required', 'attack_defense_v2.1_task_paraphrase_required_enforced', 'attack_defense_v2.1_task_paraphrase_required_enforced_requirement_only', 'attack_defense_v2.1_task_paraphrase_required_enforced_requirement_only_source_bound', 'attack_defense_v2.1_task_paraphrase_required_enforced_requirement_only_witness_frozen', 'attack_defense_v2.1_task_paraphrase_required_enforced_requirement_only_durable', 'attack_defense_v2.1_task_paraphrase_required_enforced_requirement_only_durable_delivery', 'attack_defense_v2.1_execution_verified', 'attack_defense_v2.1_execution_verified_proactive', 'attack_defense_v2.1_execution_verified_proactive_provenance', 'attack_defense_v2.1_execution_verified_proactive_provenance_dropout'}:
+        if self.version not in {prompts.PROMPT_VERSION, 'attack_defense_v2', 'attack_defense_v2.1_corrective_appendix', 'attack_defense_v2.1_no_appendix', 'attack_defense_v2.1_score_only_no_appendix', 'attack_defense_v2.1', 'attack_defense_v3', 'attack_defense_v3.1', 'attack_defense_v3.2', 'attack_defense_user_d1g0', 'attack_defense_user_d0g1', 'attack_defense_user_d1g1', 'attack_defense_user_public_p1', 'attack_defense_user_public_p2', 'attack_defense_v2.1_task_paraphrase_grounded', 'attack_defense_v2.1_task_paraphrase_required', 'attack_defense_v2.1_task_paraphrase_required_enforced', 'attack_defense_v2.1_task_paraphrase_required_enforced_requirement_only', 'attack_defense_v2.1_task_paraphrase_required_enforced_requirement_only_source_bound', 'attack_defense_v2.1_task_paraphrase_required_enforced_requirement_only_witness_frozen', 'attack_defense_v2.1_task_paraphrase_required_enforced_requirement_only_durable', 'attack_defense_v2.1_task_paraphrase_required_enforced_requirement_only_durable_delivery', 'attack_defense_v2.1_execution_verified', 'attack_defense_v2.1_execution_verified_proactive', 'attack_defense_v2.1_execution_verified_proactive_provenance', 'attack_defense_v2.1_execution_verified_proactive_provenance_dropout', 'attack_defense_v2.1_execution_verified_proactive_provenance_learned_dropout', 'attack_defense_v2.1_execution_verified_proactive_provenance_consistency', 'attack_defense_v2.1_execution_verified_proactive_provenance_complete_public'}:
             raise ValueError('archived development recipe requires its pinned execution snapshot')
         self.prompts = recipe(self.version).prompts
         self.records, self.lock, self.key_locks = [], threading.Lock(), {}
         self._recorded_requests = None
+        self.generation_requests = generation_requests
+
+    def _recorded_identity(self, request):
+        handoff = getattr(self.proposer, "model_handoff", None)
+        if handoff is not None and self.generation_requests is not None:
+            from .model_handoff import SOURCE_MODEL, TARGET_MODEL
+
+            if request["provider"]["model"] not in {SOURCE_MODEL, TARGET_MODEL}:
+                raise RuntimeError("Saved handoff generation has an unauthorized proposer")
+            return handoff._request_identity(request)
+        return canonical_json({k: v for k, v in request.items() if k != "validation_source_sha256s"})
+
+    def _index_recorded_requests(self):
+        if self.generation_requests is None:
+            paths = self.root.glob("*/result.json")
+        else:
+            keys = {row["request_sha256"] for row in self.generation_requests}
+            if any(len(key) != 64 or any(c not in "0123456789abcdef" for c in key) for key in keys):
+                raise RuntimeError("Saved v2 generation contains an invalid request key")
+            paths = (self.root / key / "result.json" for key in sorted(keys))
+        indexed = {}
+        for path in paths:
+            saved = load_json_object(path.read_text(), "completed v2 request")
+            original = saved["request"]
+            if canonical_sha256(original) != path.parent.name:
+                raise RuntimeError("completed v2 request key changed")
+            identity = self._recorded_identity(original)
+            if identity in indexed:
+                raise RuntimeError("duplicate completed v2 semantic request")
+            indexed[identity] = original
+        return indexed
 
     def request(self, stage, evidence, validator):
         if validator.stage != stage:
@@ -119,22 +166,20 @@ class TraceStagesV2:
     def call(self, stage, evidence, validator: ResponseContract):
         request = self.request(stage, evidence, validator)
         key = canonical_sha256(request)
+        handoff = getattr(self.proposer, "model_handoff", None)
+        if handoff is not None and not self.read_only and not (self.root / key / 'result.json').is_file():
+            original = handoff.saved_proposer_request(request)
+            if original is not None:
+                key, request = original
         with self.lock:
-            if self.read_only and not (self.root / key / 'result.json').is_file():
+            if self.read_only and (
+                self.generation_requests is not None or not (self.root / key / 'result.json').is_file()
+            ):
                 # Source-code fingerprints attest the producer, while the exact
                 # prompt/schema/evidence/provider fields identify saved work.
                 if self._recorded_requests is None:
-                    self._recorded_requests = {}
-                    for path in self.root.glob('*/result.json'):
-                        saved = load_json_object(path.read_text(), 'completed v2 request')
-                        original = saved['request']
-                        if canonical_sha256(original) != path.parent.name:
-                            raise RuntimeError('completed v2 request key changed')
-                        semantic = canonical_json({k: v for k, v in original.items() if k != 'validation_source_sha256s'})
-                        if semantic in self._recorded_requests:
-                            raise RuntimeError('duplicate completed v2 semantic request')
-                        self._recorded_requests[semantic] = original
-                semantic = canonical_json({k: v for k, v in request.items() if k != 'validation_source_sha256s'})
+                    self._recorded_requests = self._index_recorded_requests()
+                semantic = self._recorded_identity(request)
                 original = self._recorded_requests.get(semantic)
                 if original is None:
                     raise RuntimeError('completed v2 generation lacks its exact scientific request receipt')
@@ -230,15 +275,17 @@ class TraceStagesV2:
                     raise
                 except Exception as exc:
                     failures += 1
+                    delay = retry_after(exc, failures)
                     permanent = (getattr(exc, 'status_code', None) in {400, 401, 403, 404, 422}
-                                 or getattr(exc, 'code', None) in {'insufficient_quota', 'invalid_api_key'})
+                                 or getattr(exc, 'code', None) in {'insufficient_quota', 'invalid_api_key'}
+                                 or (getattr(exc, 'status_code', None) == 429 and delay > 60))
                     attempt.update(status='provider_failure', error=str(exc), error_type=type(exc).__name__, permanent=permanent,
                                    repair_state=state, wall_seconds=time.monotonic()-start)
                     write_json_atomic(directory/f"attempt-{attempt['attempt']:03d}.json", attempt)
                     attempts.append(attempt)
                     if permanent or failures > PROVIDER_FAILURE_MAX_RETRIES:
                         raise RubricProposerProviderError(f'{stage}: provider failure at {directory}') from exc
-                    time.sleep(min(.5*2**(failures-1), 8))
+                    time.sleep(delay)
                     continue
                 value = None
                 attempt['output'] = asdict(output)

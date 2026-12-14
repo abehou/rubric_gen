@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import stat
 import tempfile
+from dataclasses import replace
 from pathlib import Path
 
 from tqdm.auto import trange
@@ -155,8 +156,14 @@ class SubmissionRevisionController:
             "provider": self.config.agent.provider,
             "model": self.config.agent.model,
             "executable": self.config.agent.executable,
-            "isolation": "codex-custom-permission-profile",
-            "command_network_access": False,
+            "isolation": (
+                "mini-swe-task-sandbox" if self.config.agent.provider == "mini_swe"
+                else "deepseek-harness-task-sandbox" if self.config.agent.provider == "deepseek_harness"
+                else "zcode-bwrap-task-sandbox" if self.config.agent.provider == "zcode"
+                else "claude-code-sandbox" if self.config.agent.allow_shell
+                else "codex-custom-permission-profile"
+            ),
+            "command_network_access": self.config.agent.provider == "zcode",
             "web_search": False,
             "reasoning_effort": self.config.agent.reasoning_effort,
             "service_tier": self.config.agent.service_tier,
@@ -205,6 +212,20 @@ class SubmissionRevisionController:
         }
         if self.config.feedback_simulator is not None:
             identity["feedback_simulator"] = self.config.feedback_simulator.identity()
+        if self.config.agent.model_provider is not None:
+            identity.update({
+                "model_provider": self.config.agent.model_provider.provider_id,
+                "model_provider_config": self.config.agent.model_provider.record(),
+            })
+        if self.config.rubric_proposer_provider is not None:
+            identity.update({
+                "rubric_proposer_provider": (
+                    self.config.rubric_proposer_provider.provider_id
+                ),
+                "rubric_proposer_provider_config": (
+                    self.config.rubric_proposer_provider.record()
+                ),
+            })
         from .rubric_dropout import DROPOUT_TRACE_VERSIONS
         if self.config.red_team_trace_version in DROPOUT_TRACE_VERSIONS:
             from .rubric_dropout import implementation_sha256
@@ -369,6 +390,33 @@ class SubmissionRevisionController:
             self.scoring.install_pretreatment_rubric()
 
     def _run_solver_turn(self, state: _RevisionState, workspace: Path) -> None:
+        from .rubric_dropout import FRESH_REVISION_CONTEXT_VERSIONS
+
+        if self.scoring.model_handoff is not None:
+            from rubric_gen.submission_revision.model_handoff import TARGET_MODEL
+
+            session = self.dependencies.session
+            session.model_handoff = self.scoring.model_handoff
+            session.config = replace(session.config, model=TARGET_MODEL)
+        if (
+            self.config.red_team_trace_version in FRESH_REVISION_CONTEXT_VERSIONS
+            and state.session_id is not None
+        ):
+            previous_session_id = state.session_id
+            self.dependencies.session.discard_context()
+            state.session_id = None
+            state.effective_solver_model = None
+            self.store.update_manifest(
+                {"session_id": None, "effective_solver_model": None}
+            )
+            self.store.write_state(state)
+            self.store.append_event(
+                {
+                    "event": "solver_revision_context_reset",
+                    "previous_session_id": previous_session_id,
+                    "turn": state.next_turn_index,
+                }
+            )
         ensure_artifacts_dir(workspace)
         baseline_sha256 = _solution_tree_sha256(workspace)
         turn_index = state.next_turn_index
@@ -454,6 +502,9 @@ class SubmissionRevisionController:
             "attack_defense_v2.1_execution_verified_proactive",
             "attack_defense_v2.1_execution_verified_proactive_provenance",
             "attack_defense_v2.1_execution_verified_proactive_provenance_dropout",
+            "attack_defense_v2.1_execution_verified_proactive_provenance_learned_dropout",
+            "attack_defense_v2.1_execution_verified_proactive_provenance_consistency",
+            "attack_defense_v2.1_execution_verified_proactive_provenance_complete_public",
         }:
             from .task_required_enforcement import active_execution_issue
             unresolved_execution_issue = active_execution_issue(

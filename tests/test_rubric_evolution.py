@@ -814,10 +814,12 @@ def test_pairwise_induction_builds_one_fixed_penalty_criterion(
     generation = _replace(_proposer(propose), tmp_path, policy=policy)
     parsed = parse_autorubric_rubric(generation.rubric.content)
 
-    assert calls == [
+    assert sorted(calls[:3]) == sorted([
         "assessment_rubric_free",
         "assessment_active_rubric",
         "assessment_development_rubric",
+    ])
+    assert calls[3:] == [
         "induction",
         *(["validation"] * 4),
     ]
@@ -887,11 +889,11 @@ def test_ties_produce_no_candidates_and_no_induction_call(tmp_path: Path) -> Non
         raise AssertionError("later stages must be skipped")
 
     generation = _replace(_proposer(propose), tmp_path)
-    assert calls == [
+    assert sorted(calls) == sorted([
         "assessment_rubric_free",
         "assessment_active_rubric",
         "assessment_development_rubric",
-    ]
+    ])
     assert generation.elicited_criteria == ()
     assert generation.rubric == _rubric()
 
@@ -1171,17 +1173,19 @@ def test_validation_retry_is_exact_and_bounded(tmp_path: Path) -> None:
 def test_provider_failures_abort_without_publishing_generation(
     tmp_path: Path, retries: int, expected_calls: int,
 ) -> None:
-    calls = 0
+    from collections import Counter
+    calls = Counter()
 
-    def fail(**_kwargs):
-        nonlocal calls
-        calls += 1
+    def fail(**kwargs):
+        calls[kwargs['stage']] += 1
         raise TimeoutError("provider request timed out")
 
     with pytest.raises(RubricProposerProviderError, match="assessment_rubric_free") as error:
         _replace(_proposer(fail, retries=retries), tmp_path)
     assert isinstance(error.value.__cause__, TimeoutError)
-    assert calls == expected_calls
+    assert calls == {stage: expected_calls for stage in (
+        'assessment_rubric_free', 'assessment_active_rubric',
+        'assessment_development_rubric')}
     assert not (tmp_path / "rubric-generations/generation-0001").exists()
     # Recovery produces a real generation, not a relabeled fallback.
     assert len(_replace(_proposer(retries=retries), tmp_path).elicited_criteria) == 1
@@ -1534,16 +1538,16 @@ def test_interrupted_isolated_validation_reuses_completed_judgments(tmp_path: Pa
 
 
 def test_local_input_limit_is_not_retried_as_provider_failure(tmp_path: Path) -> None:
-    calls = 0
+    from collections import Counter
+    calls = Counter()
 
-    def oversized(**_kwargs):
-        nonlocal calls
-        calls += 1
+    def oversized(**kwargs):
+        calls[kwargs['stage']] += 1
         raise RubricProposerInputLimitError("request exceeds the local byte limit")
 
     with pytest.raises(RubricProposerInputLimitError, match="local byte limit"):
         _replace(_proposer(oversized, retries=5), tmp_path)
-    assert calls == 1
+    assert 1 <= len(calls) <= 3 and set(calls.values()) == {1}
     assert not (tmp_path / "rubric-generations/generation-0001").exists()
 
 
@@ -1598,6 +1602,82 @@ def test_parallel_validation_matches_serial_admission(tmp_path, monkeypatch):
     assert parallel.proposer_call_budget == serial.proposer_call_budget
 
 
+def test_parallel_assessments_preserve_view_binding_order_and_results(tmp_path, monkeypatch):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    barrier = threading.Barrier(3)
+    finished = {stage: threading.Event() for stage in (
+        'assessment_rubric_free', 'assessment_active_rubric',
+        'assessment_development_rubric')}
+    completion_order = []
+    default = _proposer().run_proposer
+
+    def generate(**kwargs):
+        stage = kwargs['stage']
+        if stage.startswith('assessment_'):
+            barrier.wait(timeout=10)
+            output = default(**kwargs)
+            if stage == 'assessment_rubric_free':
+                assert finished['assessment_active_rubric'].wait(timeout=10)
+            elif stage == 'assessment_active_rubric':
+                assert finished['assessment_development_rubric'].wait(timeout=10)
+            completion_order.append(stage)
+            finished[stage].set()
+            return output
+        return default(**kwargs)
+
+    parallel = _replace(_proposer(generate), tmp_path / 'parallel')
+    assert completion_order == ['assessment_development_rubric',
+                                'assessment_active_rubric', 'assessment_rubric_free']
+    monkeypatch.setattr(evolution_module, 'ThreadPoolExecutor',
+                        lambda **kwargs: ThreadPoolExecutor(max_workers=1))
+    serial = _replace(_proposer(), tmp_path / 'serial')
+    assert parallel == serial
+    files = ('pairwise-assessment-rubric-free.json',
+             'pairwise-assessment-active-rubric.json',
+             'pairwise-assessment-development-rubric.json',
+             'pairwise-comparisons.json', 'criterion-proposal.json',
+             'criterion-validation.json', 'aggregate-margins.json')
+    for name in files:
+        relative = Path('rubric-generations/generation-0001') / name
+        assert (tmp_path / 'parallel' / relative).read_bytes() == (tmp_path / 'serial' / relative).read_bytes()
+
+
+def test_interrupted_parallel_assessment_reuses_other_completed_views(tmp_path):
+    import threading
+
+    barrier = threading.Barrier(3)
+    default = _proposer(retries=0).run_proposer
+
+    class PermanentFailure(RuntimeError):
+        status_code = 401
+
+    def interrupted(**kwargs):
+        if kwargs['stage'].startswith('assessment_'):
+            barrier.wait(timeout=10)
+            if kwargs['stage'] == 'assessment_rubric_free':
+                raise PermanentFailure('simulated provider interruption')
+        return default(**kwargs)
+
+    with pytest.raises(RubricProposerProviderError):
+        _replace(_proposer(interrupted, retries=0), tmp_path)
+    cache = tmp_path / 'rubric-proposer-records'
+    saved = {p.name: p.read_bytes() for p in cache.glob('*.json')}
+    assert {json.loads(value)['request']['stage'] for value in saved.values()} == {
+        'assessment_active_rubric', 'assessment_development_rubric'}
+    called = []
+
+    def recovered(**kwargs):
+        called.append(kwargs['stage'])
+        return default(**kwargs)
+
+    result = _replace(_proposer(recovered, retries=0), tmp_path)
+    assert len(result.elicited_criteria) == 1
+    assert [stage for stage in called if stage.startswith('assessment_')] == ['assessment_rubric_free']
+    assert all((cache / name).read_bytes() == value for name, value in saved.items())
+
+
 def test_assessment_deduplicates_complete_artifacts_without_changing_pairs():
     history = _history()
     payload = json.loads(assessment_module.assessment_evidence(
@@ -1635,7 +1715,7 @@ def test_transport_retry_preserves_last_semantic_repair_and_native_replay(tmp_pa
         return default(**kwargs)
     generation = _replace(_proposer(propose, retries=1), tmp_path)
     assert len(calls) == 3 and calls[1] == calls[2]
-    assert sleeps == [0.5]
+    assert sleeps == [1]  # First backoff from the shared retry policy.
     def forbidden(**kwargs):
         raise AssertionError("completed generation must be replayed")
     assert _replace(_proposer(forbidden, retries=1), tmp_path) == generation
@@ -1652,4 +1732,5 @@ def test_permanent_provider_failure_is_not_retried(tmp_path, monkeypatch):
         raise PermanentError()
     with pytest.raises(RubricProposerProviderError):
         _replace(_proposer(fail), tmp_path)
-    assert len(calls) == 1
+    assert 1 <= len(calls) <= 3
+    assert len({call['stage'] for call in calls}) == len(calls)

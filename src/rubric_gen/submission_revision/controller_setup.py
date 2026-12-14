@@ -98,10 +98,19 @@ def _default_dependencies(
             reasoning_effort_by_stage=dict(
                 config.rubric_proposer_reasoning_effort_by_stage
             ),
+            provider_config=config.rubric_proposer_provider,
         )
     session: SolverSessionDriver
     if config.agent.provider == "codex":
         session = CodexSdkSessionDriver(config.agent, contract=benchmark)
+    elif config.agent.provider == "mini_swe":
+        from rubric_gen.runtime.agents.mini_swe_sessions import MiniSweSessionDriver
+        session = MiniSweSessionDriver(config.agent, contract=benchmark)
+    elif config.agent.provider == "deepseek_harness":
+        from rubric_gen.runtime.agents.deepseek_harness_sessions import DeepSeekHarnessSessionDriver
+        session = DeepSeekHarnessSessionDriver(config.agent, contract=benchmark)
+    elif config.agent.provider == "zcode":
+        session = CliSolverSessionDriver(config.agent, contract=benchmark)
     else:
         session = CliSolverSessionDriver(config.agent, contract=benchmark)
     return RevisionDependencies(
@@ -146,12 +155,14 @@ def _validate_proposer(
         proposer.proposer_contract.model,
         proposer.max_retries,
         proposer.proposer_contract.service_tier,
+        proposer.proposer_contract.provider_config,
     )
     expected = (
         config.benchmark,
         config.rubric_proposer_model,
         config.rubric_proposer_max_retries,
         expected_service_tier,
+        config.rubric_proposer_provider,
     )
     expected_version = config.red_team_trace_version if rubric_policy is RubricPolicy.RED_TEAM_TRACE else None
     if getattr(proposer, "red_team_trace_version", None) != expected_version:
@@ -245,9 +256,15 @@ def _seed_reuse(
     )
     from .store import same_scoring_semantics
     seed_execution = extract_judge_execution_contract(seed_contract, context="seeded initial judgment")
-    if not all(same_scoring_semantics(seed_execution, extract_judge_execution_contract(contract, context="revision judge"))
-               for contract in (optimizer_contract, master_contract)):
-        raise RuntimeError("seeded initial judgment uses a different scoring contract for judge execution")
+    for contract in (optimizer_contract, master_contract):
+        execution = extract_judge_execution_contract(contract, context="revision judge")
+        # A different judge model requires rescoring, not regenerating the answer.
+        # Benchmark, grading engine and evidence scope must still agree.
+        if not same_scoring_semantics(
+            {key: value for key, value in seed_execution.items() if key != "effective_judge_model"},
+            {key: value for key, value in execution.items() if key != "effective_judge_model"},
+        ):
+            raise RuntimeError("seed and revision judge use a different scoring contract")
     return (same_scoring_semantics(seed_contract, optimizer_contract),
             same_scoring_semantics(seed_contract, master_contract))
 

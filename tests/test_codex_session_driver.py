@@ -241,6 +241,25 @@ def test_codex_sdk_keeps_one_live_thread_across_turns(tmp_path, monkeypatch) -> 
     assert sdk.clients[0].closed
 
 
+def test_codex_sdk_can_discard_feedback_context_between_turns(
+    tmp_path, monkeypatch,
+) -> None:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    thread = _Thread(workspace)
+    driver, sdk, _delays = _driver(tmp_path, monkeypatch, thread)
+
+    first = driver.start(workspace, "first prompt", tmp_path / "turn-1")
+    driver.discard_context()
+    second = driver.start(workspace, "second prompt", tmp_path / "turn-2")
+
+    assert first.exit_code == second.exit_code == 0
+    assert sdk.clients[0].thread_start_calls == 2
+    assert sdk.clients[0].thread_resume_calls == 0
+    assert thread.prompts == ["first prompt", "second prompt"]
+    driver.close()
+
+
 def test_codex_sdk_retries_only_before_turn_start(tmp_path, monkeypatch) -> None:
     workspace = tmp_path / "workspace"
     workspace.mkdir()
@@ -365,7 +384,7 @@ def test_app_server_proxy_isolates_non_rpc_output(tmp_path, monkeypatch) -> None
     monkeypatch.setenv("PATH", "/usr/bin:/bin")
     fake_codex = tmp_path / "fake-codex"
     fake_codex.write_text(
-        f"""#!{sys.executable}
+        f"""#!/usr/bin/env python
 import json
 import os
 import shutil
@@ -384,7 +403,7 @@ assert socket_dir.name.startswith(f"rg-codex-{{os.getuid()}}-")
 assert Path(path).name == "rpc.sock"
 runtime = socket_dir / "runtime"
 assert Path(os.environ["TMPDIR"]) == runtime
-assert (Path(os.environ["CODEX_HOME"]) / "tmp").resolve() == runtime / "cli-tmp"
+assert (Path(os.environ["CODEX_HOME"]) / "tmp").resolve() == (runtime / "cli-tmp").resolve()
 overrides = [sys.argv[i + 1] for i, value in enumerate(sys.argv[:-1]) if value == "-c"]
 assert any(value.startswith('shell_environment_policy.set.TMPDIR=') for value in overrides)
 assert any(value.startswith('permissions.benchmark-task.filesystem=') for value in overrides)
@@ -486,7 +505,7 @@ def test_provider_circuit_opens_after_three_transport_failures(error_type) -> No
     for index in range(3):
         circuit.check()
         circuit.record_failure(error_type(f"failure {index}"))
-    with pytest.raises(_ProviderCircuitOpen, match="3 transport failures"):
+    with pytest.raises(_ProviderCircuitOpen, match="3 provider failures"):
         circuit.check()
     circuit.record_success()
     circuit.check()

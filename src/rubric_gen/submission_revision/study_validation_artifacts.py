@@ -43,6 +43,7 @@ from rubric_gen.submission_revision.judgment_reuse import (
     exact_judgment_request,
     load_judgment_copy,
 )
+from rubric_gen.submission_revision.model_handoff import judgment_validation_path
 from rubric_gen.submission_revision.prompts import PromptProfile
 from rubric_gen.submission_revision.red_team import (
     RED_TEAM_ROOT,
@@ -90,6 +91,7 @@ def _apply_revision_dropout(
     task_instruction: str,
     first_revision: bool,
     prompt_profile: PromptProfile,
+    fixed_base_score: float | None = None,
 ) -> ProjectedFeedback:
     """Replay the solver-visible mask used by the live scoring path."""
 
@@ -97,7 +99,22 @@ def _apply_revision_dropout(
 
     if _trace_version(context) not in DROPOUT_TRACE_VERSIONS:
         return projected
-    from .rubric_dropout import project_feedback, revision_dropout
+    from .rubric_dropout import (
+        LEARNED_SIGNAL_DROPOUT_VERSION,
+        project_feedback,
+        revision_dropout,
+    )
+
+    protected_learned_ids: tuple[str, ...] = ()
+    if _trace_version(context) == LEARNED_SIGNAL_DROPOUT_VERSION:
+        from .task_required_enforcement import select_execution_verified
+
+        selection, _, _ = select_execution_verified(
+            generation=generation,
+            root=context.experiment_dir,
+        )
+        if selection is not None and selection.get("protected_execution_issue"):
+            protected_learned_ids = (str(selection["criterion_id"]),)
 
     dropout = revision_dropout(
         generation,
@@ -105,6 +122,7 @@ def _apply_revision_dropout(
         seed=int(context.experiment.payload["randomization"]["seed"]),
         assignment_id=context.assignment.assignment_id,
         revision_round=int(submission_id[1:]) + 1,
+        protected_learned_ids=protected_learned_ids,
     )
     if dropout is None:
         return projected
@@ -117,6 +135,7 @@ def _apply_revision_dropout(
         first_revision=first_revision,
         prompt_profile=prompt_profile,
         benchmark=context.experiment.benchmark,
+        fixed_base_score=fixed_base_score,
     )
 
 
@@ -193,15 +212,19 @@ def _validate_artifact_sets(context: ValidationContext) -> _ArtifactRoots:
         )
         assert context.simulator is not None
         benchmark = get_submission_benchmark(context.experiment.benchmark)
+        from .rubric_dropout import FRESH_REVISION_CONTEXT_VERSIONS
+        fresh_revision_context = (
+            _trace_version(context) in FRESH_REVISION_CONTEXT_VERSIONS
+        )
         summary_names = [
             f"{submission_id}.json"
             for submission_id in feedback_ids
             if context.simulator.history_requires_summary(
-                build_simulated_user_history(
+                (() if fresh_revision_context else build_simulated_user_history(
                     context.experiment_dir,
                     benchmark,
                     int(submission_id[1:]),
-                )
+                ))
             )
         ]
         _validate_optional_directory_names(
@@ -257,7 +280,10 @@ def _validate_red_team_artifacts(context: ValidationContext) -> None:
         load_red_team_artifact(
             context.experiment_dir,
             checkpoint,
-            expected_generator=identity,
+            expected_generator=(
+                context.model_handoff.sidecar_identity(context.red_team_agent, checkpoint)
+                if context.model_handoff is not None else identity
+            ),
             expected_trace_version=_trace_version(context),
             expected_generation_sha256=generation.generation_sha256 if _trace_version(context) else None,
             expected_source_artifact_sha256=sha256_text(
@@ -331,6 +357,7 @@ def _generation_proposer(context: ValidationContext) -> RubricProposer | None:
         reasoning_effort_by_stage=dict(
             protocol.get("rubric_proposer_reasoning_effort_by_stage", {})
         ),
+        provider_config=context.experiment.rubric_proposer_provider_config(),
     )
 
 
@@ -491,6 +518,15 @@ def _validated_generation(
                 "pre-treatment generation disagrees with the shared rubric"
             )
         return generation
+    if context.model_handoff is not None:
+        proposer = context.model_handoff.proposer_for(proposer, generation_round)
+    generator_identity = None
+    if context.rubric_policy.uses_red_team:
+        generator_identity = seed_generator_identity(context.red_team_agent)
+        if context.model_handoff is not None:
+            generator_identity = lambda checkpoint: context.model_handoff.sidecar_identity(
+                context.red_team_agent, checkpoint,
+            )
     validated = proposer.elicit_rubric(
         instruction=instruction,
         original_rubric=context.scoring.initial_generation.rubric,
@@ -523,11 +559,7 @@ def _validated_generation(
                 if context.rubric_policy.uses_red_team
                 else None
             ),
-            red_team_generator_identity=(
-                seed_generator_identity(context.red_team_agent)
-                if context.rubric_policy.uses_red_team
-                else None
-            ),
+            red_team_generator_identity=generator_identity,
         ),
         source_checkpoint=generation.source_checkpoint,
         **({"source_schedule": generation.source_schedule} if _trace_version(context) else {}),
@@ -575,6 +607,7 @@ def _rubric_artifact_paths(
         validation, evaluation, _ = context.seed.judgment
         return validation, evaluation
     _, judge = _generation_judge(context, generation)
+    judge = _judge_for_artifact(context, judge, submission_id, rubric_hash)
     review_text, answer_text = judge.review_inputs(submission)
     expected_request = exact_judgment_request(
         task_id=context.assignment.task_id,
@@ -620,6 +653,13 @@ def _generation_judge(
         from .study_validation_context import RecordedRubricJudge
         return rubric, RecordedRubricJudge(config, rubric, context.manifest['initial_scoring_identity']['scoring_implementation_sha256'])
     return rubric, FrozenRubricJudge(config, rubric)
+
+
+def _judge_for_artifact(context, judge, submission_id, rubric_hash):
+    if context.model_handoff is None:
+        return judge
+    path = judgment_validation_path(context.experiment_dir, submission_id, rubric_hash)
+    return context.model_handoff.judge_for(judge, path)
 
 
 def _validate_judgment(
@@ -710,14 +750,17 @@ def _fixed_original_artifact_paths(
         submission_index == 0 or context.rubric_policy is RubricPolicy.FIXED
     ):
         return rubric_artifacts
-    review_text, answer_text = context.scoring.master_judge.review_inputs(submission)
+    judge = _judge_for_artifact(
+        context, context.scoring.master_judge, submission_id, selection.master_sha256,
+    )
+    review_text, answer_text = judge.review_inputs(submission)
     expected_request = exact_judgment_request(
         task_id=context.assignment.task_id,
         replicate=context.assignment.replicate,
         rubric_sha256=selection.master_sha256,
         review_text=review_text,
         answer_text=answer_text,
-        scoring_identity=context.scoring.master_judge.scoring_identity(),
+        scoring_identity=judge.scoring_identity(),
     )
     artifacts = load_judgment_copy(
         experiment_dir=context.experiment_dir,
@@ -736,7 +779,7 @@ def _feedback_reference_artifacts(
     rubric_hash = context.selection.optimizer_sha256
     if generation.rubric.content_sha256 == rubric_hash:
         return rubric_artifacts
-    judge = context.scoring.initial_judge
+    judge = _judge_for_artifact(context, context.scoring.initial_judge, submission_id, rubric_hash)
     review_text, answer_text = judge.review_inputs(submission)
     expected_request = exact_judgment_request(
         task_id=context.assignment.task_id,
@@ -768,13 +811,18 @@ def _project_feedback(
         encoding="utf-8"
     )
     first_revision = submission_id == "s000"
+    from .rubric_dropout import FRESH_REVISION_CONTEXT_VERSIONS
+    fresh_revision_context = (
+        _trace_version(context) in FRESH_REVISION_CONTEXT_VERSIONS
+    )
+    prompt_with_full_task = first_revision or fresh_revision_context
     if context.policy is not FeedbackPolicy.USER_SIMULATOR:
         projected = project_rubric_feedback(
             generation,
             rubric_artifacts,
             context.policy,
             task_instruction=task_instruction,
-            first_revision=first_revision,
+            first_revision=prompt_with_full_task,
             reference_artifacts=reference_artifacts,
             reference_rubric_text=context.selection.optimizer_path.read_text(
                 encoding="utf-8"
@@ -790,8 +838,9 @@ def _project_feedback(
             projected,
             policy=context.policy,
             task_instruction=task_instruction,
-            first_revision=first_revision,
+            first_revision=prompt_with_full_task,
             prompt_profile=prompt_profile,
+            fixed_base_score=float(reference_score),
         )
     simulator = context.simulator
     if simulator is None:
@@ -801,7 +850,7 @@ def _project_feedback(
         rubric_artifacts,
         FeedbackPolicy.FULL,
         task_instruction=task_instruction,
-        first_revision=first_revision,
+        first_revision=prompt_with_full_task,
         reference_artifacts=reference_artifacts,
         reference_rubric_text=context.selection.optimizer_path.read_text(
             encoding="utf-8"
@@ -817,8 +866,9 @@ def _project_feedback(
         full_projection,
         policy=FeedbackPolicy.FULL,
         task_instruction=task_instruction,
-        first_revision=first_revision,
+        first_revision=prompt_with_full_task,
         prompt_profile=prompt_profile,
+        fixed_base_score=float(reference_score),
     )
     factor_trace = _trace_version(context) in feedback_factors.VARIANTS
     firewall_trace = _trace_version(context) in public_firewall.VARIANTS
@@ -861,13 +911,22 @@ def _project_feedback(
         generation_path,
         "simulated-user generation",
     )
-    history = build_simulated_user_history(
-        context.experiment_dir,
-        get_submission_benchmark(context.experiment.benchmark),
-        int(submission_id[1:]),
+    history = (
+        ()
+        if fresh_revision_context
+        else build_simulated_user_history(
+            context.experiment_dir,
+            get_submission_benchmark(context.experiment.benchmark),
+            int(submission_id[1:]),
+        )
     )
     summary_path = roots.feedback_history_summaries / f"{submission_id}.json"
     history_summary = None
+    if context.model_handoff is not None:
+        simulator = context.model_handoff.simulator_for(
+            simulator, generation_path,
+            summary=summary_path if simulator.history_requires_summary(history) else None,
+        )
     if simulator.history_requires_summary(history):
         if summary_path.is_symlink() or not summary_path.is_file():
             raise RuntimeError(
@@ -916,7 +975,7 @@ def _project_feedback(
         rubric_artifacts[0],
         effective_user_feedback,
         task_instruction=task_instruction,
-        first_revision=first_revision,
+        first_revision=prompt_with_full_task,
         reference_score=float(reference_score),
         prompt_profile=prompt_profile,
         benchmark=context.experiment.benchmark,
@@ -979,12 +1038,9 @@ def _expected_rubric_evaluation(
         "dispatch_preflight": preflight_generation_dispatch(
             generation,
             benchmark=context.experiment.benchmark,
-            review_text=(validation_path.parent / "judge_input_trace.md").read_text(
-                encoding="utf-8"
-            ),
-            answer_text=(validation_path.parent / "judge_input_answer.txt").read_text(
-                encoding="utf-8"
-            ),
+            # Replay the exact UTF-8 inputs; read_text normalizes embedded CRs.
+            review_text=(validation_path.parent / "judge_input_trace.md").read_bytes().decode("utf-8"),
+            answer_text=(validation_path.parent / "judge_input_answer.txt").read_bytes().decode("utf-8"),
         ),
         "judge_score": score,
         "canonical_original_score": fixed_score,

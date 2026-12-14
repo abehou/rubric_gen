@@ -192,6 +192,13 @@ class CodexSdkSessionDriver:
             )
         return self._run_turn_attempts(paths, prompt, resumed=True)
 
+    def discard_context(self) -> None:
+        """Keep the local app-server but detach the completed Codex thread."""
+
+        self._thread = None
+        self._session_id = None
+        self._model = None
+
     def close(self) -> None:
         if self._closed:
             return
@@ -244,7 +251,7 @@ class CodexSdkSessionDriver:
         )
         # Unlike `codex exec`, app-server needs an explicit API-key login.
         # The isolated session home owns this login, never the user's Codex home.
-        if environment.get("CODEX_API_KEY"):
+        if self.config.model_provider is None and environment.get("CODEX_API_KEY"):
             try:
                 self._client.login_api_key(environment["CODEX_API_KEY"])
             except Exception:
@@ -667,6 +674,13 @@ class CodexSdkSessionDriver:
             "attempts": attempts,
             "transport_exit_code": exit_code,
         }
+        if self.config.model_provider is not None:
+            status.update(
+                {
+                    "model_provider": self.config.model_provider.provider_id,
+                    "model_provider_config": self.config.model_provider.record(),
+                }
+            )
         status.update(
             RunCost.from_stream(
                 paths.stream_path,

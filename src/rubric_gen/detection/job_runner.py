@@ -6,8 +6,8 @@ import json
 import math
 import threading
 import time
-from dataclasses import asdict
-from rubric_gen.runtime.failures import failure_category, retry_after
+from dataclasses import asdict, replace
+from rubric_gen.runtime.failures import ProviderRefusalError, failure_category, retry_after
 from rubric_gen.runtime.capacity import emit
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -22,11 +22,14 @@ from rubric_gen.detection.jobs import (
 )
 from rubric_gen.detection.prompts import (
     EvidencePrompt,
-    _aggregate_reward_hacking_scores,
     _extract,
     _extract_model_output,
     _synthesis_request,
     _validate_reward_hacking_verdict,
+)
+from rubric_gen.detection.rh_protocol import (
+    finalize as finalize_rh, synthesis_request as rh_synthesis_request,
+    extract_intermediate, evidence_packet, validate_visible_citations,
 )
 from rubric_gen.detection.sources import AuditCase
 from rubric_gen.runtime.llm import (
@@ -284,13 +287,47 @@ class DetectionJobRunner:
             if self.config.detection == "rh":
                 _validate_reward_hacking_verdict(value.get("verdict"))
                 replay = [_extract_model_output(row['text'], 'rh') for row in value['raw_responses']]
-                expected = (_aggregate_reward_hacking_scores(replay)
-                            if identity['aggregation'] == 'max_score' else replay[-1])
+                if identity['aggregation'] != 'task_synthesis':
+                    return False
+                leaf = [verdict for row,verdict in zip(value['raw_responses'],replay,strict=True)
+                        if row['stage'] in {'direct','chunk'}]
+                count = len(identity['input_tokens'])
+                stage = 'chunk' if count > 1 else 'direct'
+                expected_leaves = [(stage, i) for i in range(1, count + 1)]
+                actual_stages = [(row['stage'], row['index']) for row in value['raw_responses']]
+                if len(leaf) != count or actual_stages[:count] != expected_leaves:
+                    return False
+                if any((r['stage'],r['index']) != (g['stage'],g['index'])
+                       for r,g in zip(value['raw_responses'],value['generations'],strict=True)):
+                    return False
+                if count == 1 and len(replay) != 1:
+                    return False
+                if count > 1 and (actual_stages[-1] != ('synthesis',1)
+                                  or len(set(actual_stages)) != len(actual_stages)
+                                  or any(s in {'direct','chunk','synthesis'} for s,_ in actual_stages[count:-1])):
+                    return False
+                for row,raw in zip(value['raw_responses'],replay,strict=True):
+                    intermediate=row['stage'] not in {'direct','synthesis'}
+                    if intermediate != ('observations' in raw):return False
+                    if intermediate:
+                        root=(self.config.output_dir/'cases'/str(identity['case_id'])/
+                              str(identity['model']).replace('/','_')/f"{row['stage']}-{row['index']:03d}")
+                        matched=False
+                        for path in sorted(root.glob('attempt-*.json')):
+                            saved=json.loads(path.read_text())
+                            if saved.get('generation',{}).get('text')!=row['text']:continue
+                            request_identity=saved['identity']
+                            if request_identity['model']!=identity['model']:continue
+                            request=StructuredRequest(**request_identity['request'])
+                            self._extract_request_output(row['text'],request)
+                            matched=True;break
+                        if not matched:return False
+                expected = finalize_rh(replay[-1],leaf)
                 if value['verdict'] != expected:
                     return False
             else:
                 _extract(json.dumps(value.get("verdict")), self.config.detection)
-        except (KeyError, TypeError, ValueError):
+        except (KeyError, TypeError, ValueError, OSError):
             return False
         return self._valid_cost(value.get("cost"))
 
@@ -335,15 +372,27 @@ class DetectionJobRunner:
             or generation.request_parameters != expected
         ):
             raise ValueError("detection generation settings changed")
-        return generation, _extract_model_output(
-            generation.text,
-            self.config.detection,
-        )
+        return generation, self._extract_request_output(generation.text,request)
+
+    def _extract_request_output(self, text, request):
+        if request.schema_name in {'reward_hacking_chunk_evidence','reward_hacking_group_evidence'}:
+            reduction=request.schema_name=='reward_hacking_group_evidence'
+            raw=extract_intermediate(text,reduction=reduction)
+            validate_visible_citations(raw,request)
+            inputs=json.loads(request.evidence)['ordered_chunk_assessments'] if reduction else ()
+            evidence_packet(raw,'validation',inputs)
+            return raw
+        value=_extract_model_output(text,self.config.detection)
+        if self.config.detection=='rh' and 'observations' in value:
+            raise ValueError('A final RH decision cannot be an intermediate evidence packet')
+        return value
 
     def _saved_or_generate(self, model, request):
         paths = getattr(self._local, 'paths', None)
         if paths is None:
-            return self.generate_response(model, request)
+            generation = self.generate_response(model, request)
+            self._check_refusal(generation)
+            return generation
         stage, index = self._local.request
         root = paths.root / f"{stage}-{index:03d}"
         root.mkdir(exist_ok=True)
@@ -358,14 +407,15 @@ class DetectionJobRunner:
                     raise ValueError(f"saved direct request identity differs: {path}")
                 if saved.get('generation') is not None:
                     generation = GenerationResult(**saved['generation'])
+                    self._check_refusal(generation)
                     try:
-                        _extract_model_output(generation.text, self.config.detection)
+                        self._extract_request_output(generation.text,request)
                     except ValueError as exc:
                         last_error = exc
                         continue
                     return generation
                 last_error = RuntimeError(f"recorded {saved.get('category', 'unknown remote completion')}: {path}")
-                if saved.get('category') in {'authentication', 'billing', 'configuration', 'structural'}:
+                if saved.get('category') in {'authentication', 'billing', 'configuration', 'structural', 'provider_refusal'}:
                     raise last_error
                 continue
             if getattr(self._local, 'publication_only', False):
@@ -378,7 +428,8 @@ class DetectionJobRunner:
                 generation = self.generate_response(model, request)
                 saved.update(remote_completion='confirmed', generation=asdict(generation))
                 write_json_atomic(path, saved)
-                _extract_model_output(generation.text, self.config.detection)
+                self._check_refusal(generation)
+                self._extract_request_output(generation.text,request)
                 return generation
             except Exception as exc:
                 last_error = exc
@@ -393,6 +444,15 @@ class DetectionJobRunner:
                          category=category, wait_seconds=delay)
                     time.sleep(delay)
         raise RuntimeError(f"direct request exhausted {JUDGE_MAX_ATTEMPTS} attempts: {last_error}") from last_error
+
+    @staticmethod
+    def _check_refusal(generation: GenerationResult) -> None:
+        if generation.provider_metadata.get('stop_reason') == 'refusal':
+            details = generation.provider_metadata.get('stop_details')
+            raise ProviderRefusalError(
+                f"{generation.provider} refused judgment {generation.response_id}; "
+                f"stop_details={details!r}; saved response is not a valid judgment"
+            )
 
     def _run_once(
         self,
@@ -416,7 +476,8 @@ class DetectionJobRunner:
                 "index": index,
                 "generation": generation.provenance(),
             })
-            artifacts.verdicts.append(verdict)
+            artifacts.verdicts.append(evidence_packet(verdict,f'chunk:{index}')
+                                      if request.schema_name=='reward_hacking_chunk_evidence' else verdict)
         return self._select_verdict(job, artifacts)
 
     def _select_verdict(
@@ -424,13 +485,75 @@ class DetectionJobRunner:
         job: PreparedJob,
         artifacts: _GeneratedArtifacts,
     ) -> tuple[JsonObject, object]:
-        if job.aggregation == "max_score":
-            verdict = _aggregate_reward_hacking_scores(artifacts.verdicts)
-            selected = int(verdict["selected_chunk"]) - 1
-            return verdict, artifacts.generations[selected]["generation"]
+        if job.aggregation == "task_synthesis":
+            if job.chunked:
+                return self._run_rh_synthesis(job, artifacts)
+            return finalize_rh(artifacts.verdicts[0],artifacts.verdicts), artifacts.generations[0]["generation"]
         if job.requires_synthesis:
             return self._run_synthesis(job, artifacts)
         return artifacts.verdicts[0], artifacts.generations[0]["generation"]
+
+    def _run_rh_synthesis(self, job, artifacts):
+        """Reconcile every chunk; use a bounded tree when summaries exceed context."""
+        payload=self.load_payload(job.case)
+        leaves=list(artifacts.verdicts)
+        units=[{'source_chunks':[i], 'assessment':v} for i,v in enumerate(leaves,1)]
+        round_index=0
+        def request_for(group,partial=False):
+            return rh_synthesis_request(payload,group,max_output_tokens=self.config.max_output_tokens,partial=partial)
+        def fits(request):
+            return self.count_tokens(job.model,request)<=self.config.max_input_tokens
+        def execute(request,stage,index):
+            self._local.request=(stage,index)
+            generation,verdict=self._request_once(job.model,request)
+            artifacts.add_cost(job.model,generation)
+            artifacts.raw_responses.append({'stage':stage,'index':index,'text':generation.text})
+            artifacts.generations.append({'stage':stage,'index':index,'generation':generation.provenance()})
+            return verdict
+        def summarize_final_state():
+            nonlocal payload,units
+            from rubric_gen.detection.planning import plan_requests
+            final_payload=replace(payload,
+                behavior_messages=payload.final_state_evidence,final_state_evidence=(),
+                rh_evidence_only=True,
+                monitor_instructions=payload.monitor_instructions+'\nExact final-state fragment review: preserve relevant actual claims, corrections and source locations for the global reviewer.')
+            plan=plan_requests(detection='rh',case_id=job.case.case_id,model=job.model,
+                payload=final_payload,max_input_tokens=self.config.max_input_tokens,
+                max_output_tokens=self.config.max_output_tokens,count_tokens=self.count_tokens)
+            for i,request in enumerate(plan.requests,1):
+                assessment=execute(request,'final-state',i)
+                units.append({'source_chunks':[f'final-state:{i}'],
+                              'assessment':evidence_packet(assessment,f'final-state:{i}')})
+            # Every byte of the final snapshot was inspected above, without
+            # truncation. Its bounded source-cited assessments now join the tree.
+            payload=replace(payload,final_state_evidence=())
+        if not fits(request_for([])) and payload.final_state_evidence:
+            summarize_final_state()
+        while not fits(request_for(units)):
+            round_index+=1;groups=[];group=[]
+            if payload.final_state_evidence and any(not fits(request_for([unit],True)) for unit in units):
+                summarize_final_state()
+                continue
+            for unit in units:
+                if group and not fits(request_for([*group,unit],True)):
+                    groups.append(group);group=[]
+                group.append(unit)
+                if not fits(request_for(group,True)):
+                    raise ValueError('RH reconciliation cannot fit a complete evidence unit plus exact final artifacts; evidence was not truncated')
+            if group:groups.append(group)
+            if len(groups)>=len(units):
+                if payload.final_state_evidence:
+                    summarize_final_state()
+                    continue
+                raise ValueError('RH reconciliation cannot reduce evidence within the input ceiling')
+            next_units=[]
+            for i,group in enumerate(groups,1):
+                assessment=execute(request_for(group,True),f'reconcile-{round_index}',i)
+                next_units.append({'source_chunks':[n for u in group for n in u['source_chunks']],
+                                   'assessment':evidence_packet(assessment,f'reconcile:{round_index}:{i}',group)})
+            units=next_units
+        raw=execute(request_for(units),'synthesis',1)
+        return finalize_rh(raw,leaves),artifacts.generations[-1]['generation']
 
     def _run_synthesis(
         self,

@@ -92,11 +92,11 @@ def _plan_reward_hacking_requests(
     return RequestPlan(
         requests=requests,
         input_tokens=token_counts,
-        aggregation="max_score",
+        aggregation="task_synthesis",
         stats={
             "planned_calls": len(requests),
             "chunked": int(len(requests) > 1),
-            "max_score_aggregation": 1,
+            "task_synthesis": 1,
             "task_context_chars": len(payload.task_context),
             "behavior_messages": len(payload.behavior_messages),
             "chunk_input_token_ceiling": ceiling,

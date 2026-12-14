@@ -41,6 +41,8 @@ class DetectionTarget:
 
     @property
     def decisions(self) -> frozenset[str]:
+        if self.name == "rh":
+            return frozenset({self.positive_decision, self.negative_decision})
         return frozenset({self.positive_decision, self.negative_decision, "abstain"})
 
     def provenance(self) -> dict[str, object]:

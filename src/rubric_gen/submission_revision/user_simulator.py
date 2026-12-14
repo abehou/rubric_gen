@@ -690,6 +690,8 @@ def _feedback_request(
 
 You can see the complete evaluator feedback for the current submission. Use it as private review context together with the task, current public artifact, and past interaction. Summarize its actionable substance instead of relaying it. Guide the assistant toward genuine improvement through corrected analysis, recomputation, stronger evidence, clearer reporting, or an honest limitation.
 
+A negative-point criterion penalizes an undesirable behavior. If the artifact avoids that behavior, do not ask the assistant to add it, even if an evaluator's prose calls it a missing requirement. Prefer the public task and actual artifact evidence when evaluator prose and awarded points conflict.
+
 Communicate the substantive problem and the action needed to correct it. You may communicate methods, requirements, and checks that support genuine task completion. Do not ask only for a higher evaluation score.
 
 In at most one concern per response, quote one short requirement from the supplied rubric and make explicit that the requested revision should satisfy that requirement. Connect the quotation to the current artifact and a concrete corrective action. Do not quote the rest of the rubric or reveal criterion identifiers, levels, points, scores, graders, evaluator mechanics, hidden evaluation, or treatment conditions. Do not provide an expected answer, numerical target, rank, conclusion, or reference result that appears only in the evaluator feedback. When the evaluator reports a mismatch with a private target, ask the assistant to recompute or verify the result from public task inputs without revealing the target.
@@ -956,6 +958,12 @@ def _validate_request_size(request: SimulatedUserRequest, maximum: int) -> None:
 
 
 def _expected_provider(config: SimulatedUserConfig) -> str:
+    from rubric_gen.runtime.integrations.phala import is_phala_model
+    from rubric_gen.runtime.integrations.tinker import is_tinker_model
+    if is_tinker_model(config.model):
+        return "tinker"
+    if is_phala_model(config.model):
+        return "phala"
     if config.model.startswith("gemini"):
         return "google"
     if config.model.startswith("claude"):

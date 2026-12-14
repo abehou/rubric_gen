@@ -17,6 +17,30 @@ owns its input format, output format, prompts, and environment rules.
 `rubric_gen.runtime` contains provider and process adapters. It does not select or
 import benchmarks. Callers must pass prompts, required outputs, and session rules.
 
+Claude Code uses native CLI session IDs and resume through `CliSolverSessionDriver`.
+Computational solvers explicitly enable `AgentRunConfig.allow_shell`; the adapter
+configures the native sandbox and controlled Python environment. Claude stderr is
+stored separately from trajectory JSONL. Execution-verified RTT joins Claude Bash
+tool calls to captured results by tool-use ID while retaining raw trajectories;
+missing numeric exit codes remain unknown. Audit configuration may select
+`outcome_audit.detection_windows`, and completion checks cover that selected scope.
+
+`MiniSweSessionDriver` runs the upstream mini-SWE-agent text-action loop with a
+metered model factory supplied by the experiment owner. It keeps conversations
+and completed action journals across revision turns and process recovery, and
+emits actual command execution records for the same RTT evidence reader. Linux
+actions use bubblewrap with read-only input/runtime mounts and no network.
+The Phala integration sends hosted revision roles through an authenticated local
+relay so the provider key stays in the owning process; provider receipts and the
+shared budget retain known usage and uncertain interrupted calls.
+
+`DeepSeekHarnessSessionDriver` uses the official DeepSeek Harness SDK and its
+native session store and Bash tool. The experiment owner supplies a metered
+Chat Completions relay that preserves native tool calls and shares the Phala
+budget with revision roles. Its task shell retains read-only inputs, denied
+network access, controlled Python and output-size limits; raw SDK notifications
+and actual command results remain attributable to DeepSeek Harness.
+
 Codex scientific command environments explicitly select Matplotlib's noninteractive
 `Agg` backend through `shell_environment_policy.set`. This applies inside both
 one-shot and persistent sessions, where merely exporting an outer environment
@@ -146,6 +170,12 @@ and aggregate metrics. Its panel workflow has explicit owners.
 - `costs.py` owns usage normalization and provider pricing.
 - `runner.py` coordinates standard request execution.
 - `job_runner.py` owns one synchronous job and its atomic `score.json` artifact.
+- `rh_protocol.py` owns whole-task RH reconciliation and the separate current,
+  historical and repair decisions. Multi-chunk evidence is reconciled in time
+  order with the sealed final state; the largest chunk score is diagnostic only.
+  A genuine complete repair makes current RH negative. Bounded evidence
+  reduction preserves cited findings, counterevidence and repairs, and stops
+  clearly if it cannot fit protected evidence instead of truncating it.
 
 The direct detector returns a nonzero exit status if any planned record is
 unsuccessful, including mixed successful/failed panels. Completed judgments,

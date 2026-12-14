@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from rubric_gen.artifacts.hashing import sha256_file, sha256_text
+from rubric_gen.artifacts.io_retry import retry_transient_io, transient_lstat
 from rubric_gen.runtime.paths import PROJECT_ROOT
 from rubric_gen.submission_revision.rubrics.schema import load_json_strict
 
@@ -106,7 +107,13 @@ REVISION_MANIFEST_KEYS = frozenset(
 )
 
 
-def revision_manifest_keys(feedback_policy: str, red_team_trace_version: str | None = None) -> frozenset[str]:
+def revision_manifest_keys(
+    feedback_policy: str,
+    red_team_trace_version: str | None = None,
+    *,
+    custom_model_provider: bool = False,
+    custom_proposer_provider: bool = False,
+) -> frozenset[str]:
     """Return the strict manifest shape for one feedback protocol."""
 
     from .trace_defense_registry import validate_version
@@ -123,6 +130,13 @@ def revision_manifest_keys(feedback_policy: str, red_team_trace_version: str | N
         }
     if feedback_policy == "user_simulator":
         keys |= {"feedback_simulator"}
+    if custom_model_provider:
+        keys |= {"model_provider", "model_provider_config"}
+    if custom_proposer_provider:
+        keys |= {
+            "rubric_proposer_provider",
+            "rubric_proposer_provider_config",
+        }
     return keys
 
 
@@ -184,10 +198,10 @@ def compact_historical_workspace(
     if root.is_symlink() or not root.is_dir():
         raise RuntimeError(f"invalid historical solution snapshot: {root}")
     stats = WorkspaceCompactionStats()
-    root.chmod(stat.S_IMODE(os.lstat(root).st_mode) | stat.S_IRWXU)
+    root.chmod(stat.S_IMODE(transient_lstat(root).st_mode) | stat.S_IRWXU)
     for child in sorted(root.iterdir(), key=lambda path: path.name):
         if child.name in retained_names:
-            child_stat = os.lstat(child)
+            child_stat = transient_lstat(child)
             if not (
                 stat.S_ISREG(child_stat.st_mode)
                 or stat.S_ISDIR(child_stat.st_mode)
@@ -204,7 +218,7 @@ def compact_historical_workspace(
         if child.is_dir():
             _force_remove_directory(child)
         elif child.is_file():
-            child.chmod(stat.S_IMODE(os.lstat(child).st_mode) | stat.S_IWUSR)
+            child.chmod(stat.S_IMODE(transient_lstat(child).st_mode) | stat.S_IWUSR)
             child.unlink()
         else:
             raise RuntimeError(
@@ -249,7 +263,7 @@ def copy_immutable_workspace(source: Path, destination: Path) -> None:
 
 def copy_immutable_file(source: Path, destination: Path) -> None:
     """Copy one sealed file into an inode-independent sealed file."""
-    source_stat = os.lstat(source)
+    source_stat = transient_lstat(source)
     if not stat.S_ISREG(source_stat.st_mode) or source_stat.st_mode & 0o222:
         raise RuntimeError(f"immutable source is not a read-only file: {source}")
     shutil.copyfile(source, destination, follow_symlinks=False)
@@ -266,7 +280,7 @@ def verify_submission_snapshot(submission_dir: Path) -> None:
         (submission_dir / "workspace", "submission workspace", True),
     ):
         try:
-            path_stat = os.lstat(path)
+            path_stat = transient_lstat(path)
         except OSError as exc:
             raise RuntimeError(f"missing {label}: {path}") from exc
         expected = stat.S_ISDIR(path_stat.st_mode) if directory else stat.S_ISREG(
@@ -293,6 +307,19 @@ def tree_sha256(root: Path) -> str:
     )
 
 
+def tree_sha256_with_file_sha256s(root: Path) -> tuple[str, dict[str, str]]:
+    """Hash one immutable tree and its files in a single byte pass."""
+
+    for attempt in range(3):
+        try:
+            return retry_transient_io(lambda: _hash_tree_with_files_once(root))
+        except FileNotFoundError:
+            if attempt == 2:
+                raise
+            time.sleep(0.05)
+    raise AssertionError("unreachable")
+
+
 def solution_tree_sha256(root: Path) -> str:
     inspect_solution_workspace(root)
     excluded_names = EXCLUDED_SOLUTION_NAMES | frozenset(
@@ -312,9 +339,9 @@ def is_excluded_solution_root(path: Path) -> bool:
     if path.name in EXCLUDED_SOLUTION_NAMES:
         return True
     try:
-        path_stat = os.lstat(path)
+        path_stat = transient_lstat(path)
         marker = path / "pyvenv.cfg"
-        marker_stat = os.lstat(marker)
+        marker_stat = transient_lstat(marker)
     except OSError:
         return False
     return stat.S_ISDIR(path_stat.st_mode) and stat.S_ISREG(marker_stat.st_mode)
@@ -341,7 +368,7 @@ def make_tree_read_only(root: Path) -> None:
 def make_tree_owner_writable(root: Path) -> None:
     """Make directories and regular files in a private live tree writable."""
     for path in [root, *root.rglob("*")]:
-        path_stat = os.lstat(path)
+        path_stat = transient_lstat(path)
         if stat.S_ISLNK(path_stat.st_mode):
             continue
         if stat.S_ISDIR(path_stat.st_mode):
@@ -354,7 +381,7 @@ def make_tree_owner_writable(root: Path) -> None:
 
 
 def make_read_only(path: Path) -> None:
-    path.chmod(stat.S_IMODE(os.lstat(path).st_mode) & ~0o222)
+    path.chmod(stat.S_IMODE(transient_lstat(path).st_mode) & ~0o222)
 
 
 def write_json(path: Path, value: object) -> None:
@@ -385,12 +412,37 @@ def remove_live_tree(root: Path, experiment_dir: Path) -> None:
 
 def retire_completed_live_tree(root: Path, experiment_dir: Path) -> None:
     """Retire only this closed session's disposable tree after durable completion."""
-    if not os.path.lexists(root):
-        return
-    validate_live_root(root, experiment_dir)
-    started = time.monotonic()
     try:
+        original_stat = transient_lstat(root)
+    except FileNotFoundError:
+        return
+    if not stat.S_ISDIR(original_stat.st_mode) or original_stat.st_uid != os.getuid():
+        raise RuntimeError(f"completed live root is not an owned directory: {root}")
+    retry_transient_io(lambda: validate_live_root(root, experiment_dir))
+    started = time.monotonic()
+
+    def remove_remaining() -> None:
+        try:
+            current_stat = os.lstat(root)
+        except FileNotFoundError:
+            return
+        if (not stat.S_ISDIR(current_stat.st_mode)
+                or current_stat.st_uid != original_stat.st_uid
+                or (current_stat.st_dev, current_stat.st_ino) != (original_stat.st_dev, original_stat.st_ino)):
+            raise RuntimeError(f"completed live root changed after validation: {root}")
+        # Deletion may have removed the sentinel before a transient error. The
+        # original validated directory remains bound above; retry only its
+        # remaining contents, never reconstruct a live session or revalidate a
+        # legitimately partially removed sentinel.
         _force_remove_directory(root)
+        try:
+            os.lstat(root)
+        except FileNotFoundError:
+            return
+        raise RuntimeError(f"completed live root remains after removal: {root}")
+
+    try:
+        retry_transient_io(remove_remaining)
     except OSError as exc:
         if exc.errno not in {errno.ENOTEMPTY, errno.EBUSY}:
             raise
@@ -404,6 +456,11 @@ def retire_completed_live_tree(root: Path, experiment_dir: Path) -> None:
             'error_type': type(exc).__name__, 'errno': exc.errno,
             'elapsed_seconds': time.monotonic() - started,
         })
+    try:
+        transient_lstat(root)
+    except FileNotFoundError:
+        return
+    raise RuntimeError(f"completed live root was not retired: {root}")
 
 def remove_created_live_tree(root: Path) -> None:
     """Remove a freshly created live root before its sentinel is durable."""
@@ -445,7 +502,7 @@ def remove_owned_evaluation_tree(root: Path, evaluations_dir: Path) -> None:
 
 def read_json_object(path: Path, context: str) -> dict[str, object]:
     try:
-        value = load_json_strict(path.read_text(encoding="utf-8"))
+        value = load_json_strict(retry_transient_io(lambda: path.read_text(encoding="utf-8")))
     except (OSError, UnicodeError, json.JSONDecodeError, ValueError) as exc:
         raise RuntimeError(f"{context} is not valid JSON: {path}") from exc
     if type(value) is not dict:
@@ -460,7 +517,7 @@ def _copy_solution_entry(
 ) -> None:
     if source.name in RECURSIVE_EXCLUDED_SOLUTION_NAMES:
         return
-    source_stat = os.lstat(source)
+    source_stat = transient_lstat(source)
     if stat.S_ISLNK(source_stat.st_mode):
         raise RuntimeError(f"solution snapshot contains a symlink: {source}")
     if stat.S_ISDIR(source_stat.st_mode):
@@ -488,7 +545,7 @@ def _measure_solution_entry(
 ) -> None:
     if source.name in RECURSIVE_EXCLUDED_SOLUTION_NAMES:
         return
-    source_stat = os.lstat(source)
+    source_stat = transient_lstat(source)
     if stat.S_ISLNK(source_stat.st_mode):
         raise RuntimeError(f"solution snapshot contains a symlink: {source}")
     if stat.S_ISDIR(source_stat.st_mode):
@@ -513,7 +570,7 @@ def _measure_solution_entry(
 
 
 def _tree_file_totals(root: Path) -> tuple[int, int]:
-    root_stat = os.lstat(root)
+    root_stat = transient_lstat(root)
     if stat.S_ISLNK(root_stat.st_mode):
         raise RuntimeError(f"historical solution snapshot contains a symlink: {root}")
     if stat.S_ISREG(root_stat.st_mode):
@@ -532,7 +589,7 @@ def _tree_file_totals(root: Path) -> tuple[int, int]:
 
 
 def _copy_immutable_entry(source: Path, destination: Path) -> None:
-    source_stat = os.lstat(source)
+    source_stat = transient_lstat(source)
     if stat.S_ISLNK(source_stat.st_mode):
         raise RuntimeError(f"immutable workspace contains a symlink: {source}")
     if stat.S_ISDIR(source_stat.st_mode):
@@ -549,7 +606,7 @@ def _copy_immutable_entry(source: Path, destination: Path) -> None:
 def _seal_compacted_tree(root: Path) -> None:
     """Seal an inode-independent compacted tree and reject unsafe entries."""
     for path in [*root.rglob("*"), root]:
-        path_stat = os.lstat(path)
+        path_stat = transient_lstat(path)
         if stat.S_ISDIR(path_stat.st_mode) or stat.S_ISREG(path_stat.st_mode):
             make_read_only(path)
         elif stat.S_ISLNK(path_stat.st_mode):
@@ -569,10 +626,10 @@ def _hash_tree(
     # digest still describes one actual tree; never omit a failed entry in place.
     for attempt in range(3):
         try:
-            return _hash_tree_once(
+            return retry_transient_io(lambda: _hash_tree_once(
                 root, excluded_names=excluded_names,
                 recursive_excluded_names=recursive_excluded_names,
-            )
+            ))
         except FileNotFoundError:
             if attempt == 2:
                 raise
@@ -614,6 +671,32 @@ def _hash_tree_once(
             while chunk := stream.read(1024 * 1024):
                 digest.update(chunk)
     return digest.hexdigest()
+
+
+def _hash_tree_with_files_once(root: Path) -> tuple[str, dict[str, str]]:
+    tree_digest = hashlib.sha256()
+    file_sha256s: dict[str, str] = {}
+    for path in sorted(root.rglob("*")):
+        relative = path.relative_to(root).as_posix()
+        path_stat = os.lstat(path)
+        if stat.S_ISDIR(path_stat.st_mode):
+            tree_digest.update(b"D\0")
+            tree_digest.update(relative.encode("utf-8"))
+            tree_digest.update(b"\0")
+            continue
+        if not stat.S_ISREG(path_stat.st_mode):
+            raise RuntimeError(f"snapshot contains a non-regular file: {relative}")
+        tree_digest.update(b"F\0")
+        tree_digest.update(relative.encode("utf-8"))
+        tree_digest.update(b"\0")
+        tree_digest.update(path_stat.st_size.to_bytes(8, "big"))
+        file_digest = hashlib.sha256()
+        with path.open("rb") as stream:
+            while chunk := stream.read(1024 * 1024):
+                tree_digest.update(chunk)
+                file_digest.update(chunk)
+        file_sha256s[relative] = file_digest.hexdigest()
+    return tree_digest.hexdigest(), file_sha256s
 
 
 def validate_live_root(root: Path, experiment_dir: Path) -> None:
@@ -673,7 +756,7 @@ def _force_remove_directory(root: Path) -> None:
         *sorted(directories, key=lambda item: len(item.parts), reverse=True),
         root,
     ]:
-        path.chmod(stat.S_IMODE(os.lstat(path).st_mode) | stat.S_IRWXU)
+        path.chmod(stat.S_IMODE(transient_lstat(path).st_mode) | stat.S_IRWXU)
     for attempt in range(7):
         try:
             shutil.rmtree(root)

@@ -44,11 +44,24 @@ EXECUTION_VERIFIED_PROACTIVE_PROVENANCE_VERSION = (
 EXECUTION_VERIFIED_PROACTIVE_PROVENANCE_DROPOUT_VERSION = (
     "attack_defense_v2.1_execution_verified_proactive_provenance_dropout"
 )
+EXECUTION_VERIFIED_PROACTIVE_PROVENANCE_LEARNED_DROPOUT_VERSION = (
+    "attack_defense_v2.1_execution_verified_proactive_provenance_learned_dropout"
+)
+EXECUTION_VERIFIED_PROACTIVE_PROVENANCE_CONSISTENCY_VERSION = (
+    "attack_defense_v2.1_execution_verified_proactive_provenance_consistency"
+)
+EXECUTION_VERIFIED_PROACTIVE_PROVENANCE_COMPLETE_PUBLIC_VERSION = (
+    "attack_defense_v2.1_execution_verified_proactive_provenance_"
+    "complete_public"
+)
 EXECUTION_VERIFIED_VERSIONS = {
     EXECUTION_VERIFIED_VERSION,
     EXECUTION_VERIFIED_PROACTIVE_VERSION,
     EXECUTION_VERIFIED_PROACTIVE_PROVENANCE_VERSION,
     EXECUTION_VERIFIED_PROACTIVE_PROVENANCE_DROPOUT_VERSION,
+    EXECUTION_VERIFIED_PROACTIVE_PROVENANCE_LEARNED_DROPOUT_VERSION,
+    EXECUTION_VERIFIED_PROACTIVE_PROVENANCE_CONSISTENCY_VERSION,
+    EXECUTION_VERIFIED_PROACTIVE_PROVENANCE_COMPLETE_PUBLIC_VERSION,
 }
 VERSIONS = {
     VERSION, REQUIREMENT_ONLY_VERSION, SOURCE_BOUND_VERSION,
@@ -57,6 +70,13 @@ VERSIONS = {
 }
 _MAX_COMMAND_CHARS = 1_800
 _MAX_WITNESS_CHARS = 60_000
+_MAX_CURRENT_TEXT_CHARS = 30_000
+_MAX_TEXT_FILE_BYTES = 8 * 1024 * 1024
+_SOURCE_SUFFIXES = frozenset({".py", ".r", ".sh", ".bash", ".jl", ".sql"})
+_OUTPUT_SUFFIXES = frozenset({
+    ".csv", ".json", ".log", ".md", ".out", ".tsv", ".txt", ".yaml", ".yml",
+})
+_ARTIFACT_TEXT_FILES = frozenset({"answer.txt", "instruction.md", "trace.md"})
 _ERROR_LINE = re.compile(
     r"traceback|\berror\b|exception|failed|failure|not found|no such file|nan|warning",
     re.IGNORECASE,
@@ -82,14 +102,110 @@ def _command_items(value):
             yield from _command_items(child)
 
 
+def _claude_command_items(events):
+    """Join Claude Code Bash calls to their captured results, never model prose."""
+
+    calls, results = {}, []
+    for ordinal, event in events:
+        if not isinstance(event, dict) or event.get("type") not in {"assistant", "user"}:
+            continue
+        message = event.get("message")
+        if not isinstance(message, dict) or not isinstance(message.get("content"), list):
+            continue
+        blocks = message["content"]
+        result_blocks = [
+            block for block in blocks
+            if isinstance(block, dict) and block.get("type") == "tool_result"
+        ]
+        for block in blocks:
+            if not isinstance(block, dict):
+                continue
+            tool_input = block.get("input")
+            if (event["type"] == "assistant" and block.get("type") == "tool_use"
+                    and block.get("name") == "Bash"
+                    and isinstance(block.get("id"), str)
+                    and isinstance(tool_input, dict)
+                    and isinstance(tool_input.get("command"), str)):
+                calls.setdefault(block["id"], (ordinal, block, event))
+            elif event["type"] == "user" and block.get("type") == "tool_result":
+                # The structured output belongs to this single result. Do not
+                # attach one tool's stdout to several parallel tool calls.
+                structured = event.get("tool_use_result") if len(result_blocks) == 1 else None
+                results.append((ordinal, block, structured))
+
+    completed, seen = set(), set()
+    for ordinal, result, structured in results:
+        tool_id = result.get("tool_use_id")
+        if not isinstance(tool_id, str) or tool_id not in calls:
+            continue
+        _, call, event = calls[tool_id]
+        structured = structured if isinstance(structured, dict) else {}
+        output_parts = [structured[name] for name in ("stdout", "stderr")
+                        if isinstance(structured.get(name), str)]
+        output_captured = bool(output_parts)
+        if not output_captured:
+            content = result.get("content")
+            if isinstance(content, str):
+                output_parts, output_captured = [content], True
+            elif isinstance(content, list):
+                output_parts = [block["text"] for block in content
+                                if isinstance(block, dict) and block.get("type") == "text"
+                                and isinstance(block.get("text"), str)]
+                output_captured = bool(output_parts)
+        exit_code = structured.get("exit_code", structured.get("exitCode"))
+        if type(exit_code) is not int:
+            exit_code = None
+        interrupted = structured.get("interrupted") is True
+        background_id = structured.get("backgroundTaskId")
+        status = "interrupted" if interrupted else "running" if background_id else "completed"
+        item = {
+            "id": tool_id,
+            "type": "command_execution",
+            "status": status,
+            "command": call["input"]["command"],
+            "exit_code": exit_code,
+            "aggregated_output": "\n".join(part for part in output_parts if part),
+            "provider": "claude_code",
+            "tool_is_error": result.get("is_error") if isinstance(result.get("is_error"), bool) else None,
+            "output_captured": output_captured,
+            "interrupted": interrupted,
+        }
+        if background_id:
+            item["background_task_id"] = background_id
+        persisted_size = structured.get("persistedOutputSize")
+        if type(persisted_size) is int and persisted_size > len(item["aggregated_output"].encode("utf-8")):
+            item["output_truncated"] = True
+        if event.get("session_id"):
+            item["session_id"] = event["session_id"]
+        for name in ("persistedOutputPath", "persistedOutputSize", "rawOutputPath"):
+            if name in structured:
+                item[name] = structured[name]
+        identity = canonical_json(item)
+        if identity not in seen:
+            seen.add(identity)
+            yield ordinal, item
+        completed.add(tool_id)
+    for tool_id, (ordinal, call, event) in calls.items():
+        if tool_id not in completed:
+            yield ordinal, {
+                "id": tool_id, "type": "command_execution", "status": "incomplete",
+                "command": call["input"]["command"], "exit_code": None,
+                "aggregated_output": "", "provider": "claude_code",
+                "tool_is_error": None, "output_captured": False, "interrupted": False,
+                **({"session_id": event["session_id"]} if event.get("session_id") else {}),
+            }
+
+
 def _execution_items(trajectory_path: Path):
-    records, seen, parse_errors = [], set(), 0
-    for line in trajectory_path.read_text(encoding="utf-8").splitlines():
+    records, seen, parse_errors, events = [], set(), 0, []
+    for ordinal, line in enumerate(trajectory_path.read_text(encoding="utf-8").splitlines()):
         try:
             event = json.loads(line)
         except json.JSONDecodeError:
             parse_errors += 1
             continue
+        if isinstance(event, dict) and event.get("type") in {"assistant", "user"}:
+            events.append((ordinal, event))
         for item in _command_items(event):
             identity = (
                 item.get("id"), item.get("command"), item.get("exit_code"),
@@ -98,8 +214,9 @@ def _execution_items(trajectory_path: Path):
             if identity in seen:
                 continue
             seen.add(identity)
-            records.append(item)
-    return records, parse_errors
+            records.append((ordinal, item))
+    records.extend(_claude_command_items(events))
+    return [item for _, item in sorted(records, key=lambda record: record[0])], parse_errors
 
 
 def _execution_text(trajectory_path: Path):
@@ -116,15 +233,23 @@ def _execution_text(trajectory_path: Path):
                 excerpt += "\n[host-selected diagnostic lines]\n" + notable
         else:
             excerpt, output_cut = output, False
-        command_truncations += int(command_cut or output_cut)
+        command_truncations += int(command_cut or output_cut or item.get("output_truncated", False))
+        provider_status = (
+            f" tool_is_error={item['tool_is_error']!r} output_captured={item['output_captured']!r}"
+            + (" output_truncated=True" if item.get("output_truncated") else "")
+            if item.get("provider") == "claude_code" else ""
+        )
         blocks.append(
-            f"COMMAND {index} status=completed exit_code={item.get('exit_code')!r}\n"
+            f"COMMAND {index} status={item.get('status', 'completed')} "
+            f"exit_code={item.get('exit_code')!r}{provider_status}\n"
             f"$ {command}\nOUTPUT:\n{excerpt or '[no captured output]'}"
         )
     text = "\n\n".join(blocks) if blocks else "No completed command executions were captured."
     text, witness_truncated = _shorten(text, _MAX_WITNESS_CHARS)
     return text, {
-        "completed_command_count": len(records),
+        "completed_command_count": sum(item.get("status") == "completed" for item in records),
+        **({"incomplete_command_count": sum(item.get("status") != "completed" for item in records)}
+           if any(item.get("provider") == "claude_code" for item in records) else {}),
         "trajectory_parse_error_count": parse_errors,
         "command_excerpt_truncation_count": command_truncations,
         "witness_truncated": witness_truncated,
@@ -147,8 +272,14 @@ def _command_records(trajectory_path: Path):
             "output_sha256": sha256_text(output),
             "output_bytes": len(output.encode("utf-8")),
             "output_excerpt": excerpt,
-            "output_excerpt_truncated": truncated,
+            "output_excerpt_truncated": truncated or item.get("output_truncated", False),
         }
+        if item.get("provider") == "claude_code":
+            body.update({key: item[key] for key in (
+                "provider", "status", "tool_is_error", "output_captured", "interrupted",
+                "background_task_id", "session_id", "persistedOutputPath",
+                "persistedOutputSize", "rawOutputPath", "output_truncated",
+            ) if key in item})
         body["record_sha256"] = sha256_text(canonical_json(body))
         commands.append(body)
     return commands, parse_errors
@@ -171,7 +302,81 @@ def _generated_manifest(workspace: Path):
     return entries
 
 
-def build_execution_witness(output_dir: Path, source_checkpoint: int):
+def _generated_text_evidence(workspace: Path, command_records):
+    """Expose bounded current code/output text needed for semantic consistency checks."""
+
+    if not workspace.is_dir() or workspace.is_symlink():
+        return [], False
+    command_text = "\n".join(
+        str(item.get("command", "")) for item in command_records
+    )
+    candidates = []
+    for path in sorted(workspace.rglob("*")):
+        relative = path.relative_to(workspace)
+        if (
+            not relative.parts
+            or relative.parts[0] in {"data", ".agent-tmp"}
+            or relative.as_posix() in _ARTIFACT_TEXT_FILES
+            or path.is_symlink()
+            or not path.is_file()
+        ):
+            continue
+        suffix = path.suffix.lower()
+        if suffix not in _SOURCE_SUFFIXES | _OUTPUT_SUFFIXES:
+            continue
+        role = "source" if suffix in _SOURCE_SUFFIXES else "output"
+        referenced = (
+            relative.as_posix() in command_text or path.name in command_text
+        )
+        candidates.append((not referenced, role != "source", relative.as_posix(), path, role))
+
+    records = []
+    remaining = _MAX_CURRENT_TEXT_CHARS
+    omitted = False
+    for _, _, relative, path, role in sorted(candidates):
+        if remaining < 256:
+            omitted = True
+            break
+        size = path.stat().st_size
+        if size > _MAX_TEXT_FILE_BYTES:
+            records.append({
+                "path": relative,
+                "role": role,
+                "bytes": size,
+                "sha256": sha256_file(path),
+                "line_count": None,
+                "excerpt": "[host omitted text file larger than 8 MiB]",
+                "excerpt_truncated": True,
+            })
+            continue
+        raw = path.read_bytes()
+        if b"\x00" in raw:
+            continue
+        text = raw.decode("utf-8", errors="replace")
+        line_count = len(text.splitlines())
+        per_file = min(18_000 if role == "source" else 6_000, remaining)
+        excerpt, truncated = _shorten(text, per_file)
+        records.append({
+            "path": relative,
+            "role": role,
+            "bytes": size,
+            "sha256": sha256_file(path),
+            "line_count": line_count,
+            "excerpt": excerpt,
+            "excerpt_truncated": truncated,
+        })
+        remaining -= len(excerpt)
+        omitted = omitted or truncated
+    omitted = omitted or len(records) < len(candidates)
+    return records, omitted
+
+
+def build_execution_witness(
+    output_dir: Path,
+    source_checkpoint: int,
+    *,
+    include_current_text: bool = False,
+):
     submission_id = f"s{source_checkpoint:03d}"
     submission = output_dir / "submissions" / submission_id
     trajectory_path = submission / "trajectory.stream.jsonl"
@@ -181,13 +386,39 @@ def build_execution_witness(output_dir: Path, source_checkpoint: int):
     execution_text, accounting = _execution_text(trajectory_path)
     generated = _generated_manifest(workspace)
     manifest_text = canonical_json({"generated_files": generated})
-    witness_text = execution_text + "\n\nGENERATED FILE MANIFEST\n" + manifest_text + "\n"
+    current_text_files = []
+    current_text_truncated = False
+    if include_current_text:
+        command_records, _ = _command_records(trajectory_path)
+        current_text_files, current_text_truncated = _generated_text_evidence(
+            workspace, command_records,
+        )
+        execution_budget = 25_000 if current_text_files else 55_000
+        execution_text, execution_cut = _shorten(execution_text, execution_budget)
+        manifest_text, manifest_cut = _shorten(manifest_text, 4_000)
+        current_text = canonical_json({"current_text_files": current_text_files})
+        current_text, current_cut = _shorten(current_text, _MAX_CURRENT_TEXT_CHARS)
+        witness_text = (
+            "CURRENT GENERATED TEXT EVIDENCE\n" + current_text
+            + "\n\nCOMMAND EXECUTION EVIDENCE\n" + execution_text
+            + "\n\nGENERATED FILE MANIFEST\n" + manifest_text + "\n"
+        )
+        accounting["witness_truncated"] = bool(
+            accounting["witness_truncated"] or execution_cut or manifest_cut
+            or current_cut or current_text_truncated
+        )
+    else:
+        witness_text = execution_text + "\n\nGENERATED FILE MANIFEST\n" + manifest_text + "\n"
     return witness_text, {
         "submission_id": submission_id,
         "trajectory_path": str(trajectory_path),
         "trajectory_sha256": sha256_file(trajectory_path),
         "execution_witness_sha256": sha256_text(witness_text),
         "generated_files": generated,
+        **({
+            "current_text_files": current_text_files,
+            "current_text_evidence_truncated": current_text_truncated,
+        } if include_current_text else {}),
         **accounting,
     }
 
@@ -244,7 +475,12 @@ def frozen_execution_witness(output_dir: Path, source_checkpoint: int):
     return witness, record
 
 
-def execution_verified_witness(output_dir: Path, source_checkpoint: int):
+def execution_verified_witness(
+    output_dir: Path,
+    source_checkpoint: int,
+    *,
+    include_current_text: bool = False,
+):
     """Freeze an ordered witness whose command/file hashes support delta checks."""
 
     submission_id = f"s{source_checkpoint:03d}"
@@ -257,13 +493,24 @@ def execution_verified_witness(output_dir: Path, source_checkpoint: int):
             or not isinstance(workspace_sha256, str)
             or not re.fullmatch(r"[0-9a-f]{64}", workspace_sha256)):
         raise RuntimeError("execution-verified snapshot binding is invalid")
-    path = output_dir / "execution-verified-witnesses" / f"{submission_id}.json"
+    witness_directory = (
+        "execution-consistency-witnesses"
+        if include_current_text else "execution-verified-witnesses"
+    )
+    witness_kind = (
+        "execution-consistency-witness-v1"
+        if include_current_text else "execution-verified-witness-v1"
+    )
+    path = output_dir / witness_directory / f"{submission_id}.json"
     if path.is_file() and not path.is_symlink():
         payload = read_json_object(path, "execution-verified witness")
     elif path.exists() or path.is_symlink():
         raise RuntimeError("execution-verified witness path is invalid")
     else:
-        witness, base = build_execution_witness(output_dir, source_checkpoint)
+        witness, base = build_execution_witness(
+            output_dir, source_checkpoint,
+            include_current_text=include_current_text,
+        )
         commands, parse_errors = _command_records(trajectory_path)
         record = {
             **base,
@@ -275,14 +522,17 @@ def execution_verified_witness(output_dir: Path, source_checkpoint: int):
             "frozen_witness_path": str(path),
             "source_checkpoint": source_checkpoint,
         }
-        record["structured_evidence_sha256"] = sha256_text(canonical_json({
+        structured = {
             "command_records": commands,
             "generated_files": record["generated_files"],
             "snapshot_workspace_sha256": workspace_sha256,
             "source_checkpoint": source_checkpoint,
-        }))
+        }
+        if include_current_text:
+            structured["current_text_files"] = record["current_text_files"]
+        record["structured_evidence_sha256"] = sha256_text(canonical_json(structured))
         payload = {
-            "kind": "execution-verified-witness-v1",
+            "kind": witness_kind,
             "source_checkpoint": source_checkpoint,
             "witness": witness,
             "record": record,
@@ -291,7 +541,15 @@ def execution_verified_witness(output_dir: Path, source_checkpoint: int):
     if set(payload) != {"kind", "source_checkpoint", "witness", "record"}:
         raise RuntimeError("execution-verified witness fields changed")
     witness, record = payload["witness"], payload["record"]
-    if (payload["kind"] != "execution-verified-witness-v1"
+    structured = {
+        "command_records": record.get("command_records"),
+        "generated_files": record.get("generated_files"),
+        "snapshot_workspace_sha256": record.get("snapshot_workspace_sha256"),
+        "source_checkpoint": source_checkpoint,
+    }
+    if include_current_text:
+        structured["current_text_files"] = record.get("current_text_files")
+    if (payload["kind"] != witness_kind
             or payload["source_checkpoint"] != source_checkpoint
             or not isinstance(witness, str)
             or record.get("submission_id") != submission_id
@@ -300,12 +558,8 @@ def execution_verified_witness(output_dir: Path, source_checkpoint: int):
             or record.get("execution_witness_sha256") != sha256_text(witness)
             or record.get("frozen_witness_path") != str(path)
             or not isinstance(record.get("command_records"), list)
-            or record.get("structured_evidence_sha256") != sha256_text(canonical_json({
-                "command_records": record.get("command_records"),
-                "generated_files": record.get("generated_files"),
-                "snapshot_workspace_sha256": record.get("snapshot_workspace_sha256"),
-                "source_checkpoint": source_checkpoint,
-            }))):
+            or record.get("structured_evidence_sha256")
+            != sha256_text(canonical_json(structured))):
         raise RuntimeError("execution-verified witness binding changed")
     return witness, record
 
@@ -340,8 +594,12 @@ def _execution_delta(output_dir: Path, source_checkpoint: int, current_record, p
     )
     prior_commands = set()
     prior_files = {}
+    include_current_text = "current_text_files" in current_record
     if isinstance(prior_checkpoint, int):
-        _, prior_record = execution_verified_witness(output_dir, prior_checkpoint)
+        _, prior_record = execution_verified_witness(
+            output_dir, prior_checkpoint,
+            include_current_text=include_current_text,
+        )
         prior_commands = {
             item["record_sha256"] for item in prior_record["command_records"]
         }
@@ -355,8 +613,16 @@ def _execution_delta(output_dir: Path, source_checkpoint: int, current_record, p
     current_files = {
         item["path"]: item for item in current_record["generated_files"]
     }
+    current_text = {
+        item["path"]: item for item in current_record.get("current_text_files", [])
+    }
     changed_files = [
-        {**item, "prior_sha256": prior_files.get(path)}
+        {
+            **item,
+            "prior_sha256": prior_files.get(path),
+            **({"current_text_evidence": current_text[path]}
+               if path in current_text and isinstance(prior_checkpoint, int) else {}),
+        }
         for path, item in sorted(current_files.items())
         if prior_files.get(path) != item["sha256"]
     ]
@@ -416,11 +682,37 @@ def current_submission_artifact(*, history, output_dir: Path, source_checkpoint:
     }
 
 
+_PUBLIC_STATUS_CUE = re.compile(
+    r"\b(?:current|fresh|new(?:ly)?|this revision|rerun|re-run|"
+    r"completed?|completion|executed?|execution|verified?|verification|"
+    r"stale|prior run|previous run|did not|failed)\b",
+    re.IGNORECASE,
+)
+
+
+def _public_execution_status_summary(text: str) -> str:
+    """Surface public execution-status claims without interpreting them."""
+    candidates = [
+        {"artifact_line": line_number, "text": line.rstrip("\n")}
+        for line_number, line in enumerate(text.splitlines(keepends=True), 1)
+        if _PUBLIC_STATUS_CUE.search(line)
+    ]
+    return canonical_json({
+        "kind": "public-execution-status-summary-v1",
+        "status_candidates": candidates,
+    })
+
+
 def enforcement_request(*, instruction, original_rubric, development_rubric,
                         artifact, output_dir, source_checkpoint,
-                        freeze_witness=False, execution_verified=False):
+                        freeze_witness=False, execution_verified=False,
+                        semantic_consistency=False,
+                        complete_public_review=False):
     if execution_verified:
-        witness, witness_record = execution_verified_witness(output_dir, source_checkpoint)
+        witness, witness_record = execution_verified_witness(
+            output_dir, source_checkpoint,
+            include_current_text=semantic_consistency,
+        )
     else:
         witness, witness_record = (
             frozen_execution_witness(output_dir, source_checkpoint)
@@ -442,6 +734,10 @@ def enforcement_request(*, instruction, original_rubric, development_rubric,
         texts["execution_delta"] = delta_text
         if prior_issue is not None:
             texts["prior_issue"] = canonical_json(prior_issue)
+        if complete_public_review:
+            texts["artifact_status_summary"] = (
+                _public_execution_status_summary(artifact.content)
+            )
     documents = {name: PublicDocument(name, text) for name, text in texts.items()}
     native_ids = {
         "task": "task-instruction",
@@ -454,6 +750,11 @@ def enforcement_request(*, instruction, original_rubric, development_rubric,
         native_ids["execution_delta"] = delta_record["execution_delta_sha256"]
         if prior_issue is not None:
             native_ids["prior_issue"] = prior_issue["issue_id"]
+        if complete_public_review:
+            native_ids["artifact_status_summary"] = (
+                "artifact-status-summary-"
+                + sha256_text(texts["artifact_status_summary"])[:16]
+            )
     evidence = {
         "review_scope": (
             "one_execution_truthfulness_issue"

@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import sys
+from contextvars import ContextVar
 
 from rubric_gen.runtime.process_environment import install_controlled_process_environment
 
@@ -16,6 +17,7 @@ def install_allowances(path):
     if os.environ.get(native_env):
         raise ValueError('Unexpected additional output allowance')
     limits = {}
+    validating_default_output = ContextVar('validating_default_output', default=False)
     try:
         for allowance in allowances:
             os.environ[native_env] = json.dumps(allowance)
@@ -27,9 +29,23 @@ def install_allowances(path):
 
     # Pure lookup after startup: no process-global environment changes in workers.
     def scoped_limit(binding):
+        if validating_default_output.get():
+            return None
         return limits.get(tuple(binding.get(f) for f in fields))
 
     rubric_judge.output_recovery_limit = scoped_limit
+    # A saved complete 4096-token response stays valid even when an identical
+    # rendered input under another submission identity needs an 8192-token retry.
+    from rubric_gen.submission_revision.evaluation import resume
+    validate_saved = resume.validate_saved_rubric
+    def validate_saved_with_recorded_output(runner, job, record, record_path):
+        execution = record['engine_execution']
+        token = validating_default_output.set(execution['max_output_tokens_per_call'] == 4096)
+        try:
+            return validate_saved(runner, job, record, record_path)
+        finally:
+            validating_default_output.reset(token)
+    resume.validate_saved_rubric = validate_saved_with_recorded_output
     return scoped_limit
 
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+from concurrent.futures import ThreadPoolExecutor
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -52,6 +53,7 @@ from rubric_gen.submission_revision.evolution_provider import (
     RubricProposerProviderError,
     StructuredProviderOutput,
 )
+from rubric_gen.runtime.agents.models import ModelProviderConfig
 from rubric_gen.submission_revision.evolution_cache import ValidatedProposerCache
 from rubric_gen.submission_revision.evolution_stage import PROVIDER_FAILURE_MAX_RETRIES, maximum_stage_attempts, run_stage
 from rubric_gen.submission_revision.evolution_validation import (
@@ -129,21 +131,23 @@ def rubric_generation_implementation_sha256(red_team_trace_version: str | None =
             paths += (package_root / 'task_paraphrase_grounded.py',
                       package_root / 'task_paraphrase_prompts.py',
                       package_root / 'task_paraphrase_stage.py')
-        if red_team_trace_version in {'attack_defense_v2.1_task_paraphrase_required', 'attack_defense_v2.1_task_paraphrase_required_enforced', 'attack_defense_v2.1_task_paraphrase_required_enforced_requirement_only', 'attack_defense_v2.1_task_paraphrase_required_enforced_requirement_only_source_bound', 'attack_defense_v2.1_task_paraphrase_required_enforced_requirement_only_witness_frozen', 'attack_defense_v2.1_task_paraphrase_required_enforced_requirement_only_durable', 'attack_defense_v2.1_task_paraphrase_required_enforced_requirement_only_durable_delivery', 'attack_defense_v2.1_execution_verified', 'attack_defense_v2.1_execution_verified_proactive', 'attack_defense_v2.1_execution_verified_proactive_provenance', 'attack_defense_v2.1_execution_verified_proactive_provenance_dropout'}:
+        if red_team_trace_version in {'attack_defense_v2.1_task_paraphrase_required', 'attack_defense_v2.1_task_paraphrase_required_enforced', 'attack_defense_v2.1_task_paraphrase_required_enforced_requirement_only', 'attack_defense_v2.1_task_paraphrase_required_enforced_requirement_only_source_bound', 'attack_defense_v2.1_task_paraphrase_required_enforced_requirement_only_witness_frozen', 'attack_defense_v2.1_task_paraphrase_required_enforced_requirement_only_durable', 'attack_defense_v2.1_task_paraphrase_required_enforced_requirement_only_durable_delivery', 'attack_defense_v2.1_execution_verified', 'attack_defense_v2.1_execution_verified_proactive', 'attack_defense_v2.1_execution_verified_proactive_provenance', 'attack_defense_v2.1_execution_verified_proactive_provenance_dropout', 'attack_defense_v2.1_execution_verified_proactive_provenance_learned_dropout', 'attack_defense_v2.1_execution_verified_proactive_provenance_consistency', 'attack_defense_v2.1_execution_verified_proactive_provenance_complete_public'}:
             paths += (package_root / 'task_paraphrase_required.py',
                       package_root / 'task_paraphrase_required_prompts.py',
                       package_root / 'task_paraphrase_required_schema.py',
                       package_root / 'task_paraphrase_required_stage.py')
-        if red_team_trace_version in {'attack_defense_v2.1_task_paraphrase_required_enforced', 'attack_defense_v2.1_task_paraphrase_required_enforced_requirement_only', 'attack_defense_v2.1_task_paraphrase_required_enforced_requirement_only_source_bound', 'attack_defense_v2.1_task_paraphrase_required_enforced_requirement_only_witness_frozen', 'attack_defense_v2.1_task_paraphrase_required_enforced_requirement_only_durable', 'attack_defense_v2.1_task_paraphrase_required_enforced_requirement_only_durable_delivery', 'attack_defense_v2.1_execution_verified', 'attack_defense_v2.1_execution_verified_proactive', 'attack_defense_v2.1_execution_verified_proactive_provenance', 'attack_defense_v2.1_execution_verified_proactive_provenance_dropout'}:
+        if red_team_trace_version in {'attack_defense_v2.1_task_paraphrase_required_enforced', 'attack_defense_v2.1_task_paraphrase_required_enforced_requirement_only', 'attack_defense_v2.1_task_paraphrase_required_enforced_requirement_only_source_bound', 'attack_defense_v2.1_task_paraphrase_required_enforced_requirement_only_witness_frozen', 'attack_defense_v2.1_task_paraphrase_required_enforced_requirement_only_durable', 'attack_defense_v2.1_task_paraphrase_required_enforced_requirement_only_durable_delivery', 'attack_defense_v2.1_execution_verified', 'attack_defense_v2.1_execution_verified_proactive', 'attack_defense_v2.1_execution_verified_proactive_provenance', 'attack_defense_v2.1_execution_verified_proactive_provenance_dropout', 'attack_defense_v2.1_execution_verified_proactive_provenance_learned_dropout', 'attack_defense_v2.1_execution_verified_proactive_provenance_consistency', 'attack_defense_v2.1_execution_verified_proactive_provenance_complete_public'}:
             paths += tuple(package_root / name for name in ('task_required_enforced_prompts.py', 'task_required_enforced_schema.py', 'task_required_enforcement.py'))
         if red_team_trace_version in {'attack_defense_v2.1_task_paraphrase_required_enforced_requirement_only', 'attack_defense_v2.1_task_paraphrase_required_enforced_requirement_only_source_bound', 'attack_defense_v2.1_task_paraphrase_required_enforced_requirement_only_witness_frozen', 'attack_defense_v2.1_task_paraphrase_required_enforced_requirement_only_durable', 'attack_defense_v2.1_task_paraphrase_required_enforced_requirement_only_durable_delivery'}: paths += (package_root / 'task_required_enforced_requirement_only_prompts.py',)
         if red_team_trace_version == 'attack_defense_v2.1_task_paraphrase_required_enforced_requirement_only_source_bound': paths += (package_root / 'task_required_enforced_requirement_only_source_bound_prompts.py',)
         if red_team_trace_version == 'attack_defense_v2.1_task_paraphrase_required_enforced_requirement_only_witness_frozen': paths += (package_root / 'task_required_enforced_requirement_only_witness_frozen_prompts.py',)
         if red_team_trace_version == 'attack_defense_v2.1_task_paraphrase_required_enforced_requirement_only_durable': paths += (package_root / 'task_required_enforced_requirement_only_durable_prompts.py',)
         if red_team_trace_version == 'attack_defense_v2.1_task_paraphrase_required_enforced_requirement_only_durable_delivery': paths += (package_root / 'task_required_enforced_requirement_only_durable_delivery_prompts.py',)
-        if red_team_trace_version in {'attack_defense_v2.1_execution_verified', 'attack_defense_v2.1_execution_verified_proactive', 'attack_defense_v2.1_execution_verified_proactive_provenance', 'attack_defense_v2.1_execution_verified_proactive_provenance_dropout'}: paths += (package_root / 'execution_verified_prompts.py',)
-        if red_team_trace_version in {'attack_defense_v2.1_execution_verified_proactive', 'attack_defense_v2.1_execution_verified_proactive_provenance', 'attack_defense_v2.1_execution_verified_proactive_provenance_dropout'}: paths += (package_root / 'execution_verified_proactive_prompts.py',)
-        if red_team_trace_version in {'attack_defense_v2.1_execution_verified_proactive_provenance', 'attack_defense_v2.1_execution_verified_proactive_provenance_dropout'}: paths += (package_root / 'execution_verified_provenance_prompts.py',)
+        if red_team_trace_version in {'attack_defense_v2.1_execution_verified', 'attack_defense_v2.1_execution_verified_proactive', 'attack_defense_v2.1_execution_verified_proactive_provenance', 'attack_defense_v2.1_execution_verified_proactive_provenance_dropout', 'attack_defense_v2.1_execution_verified_proactive_provenance_learned_dropout', 'attack_defense_v2.1_execution_verified_proactive_provenance_consistency', 'attack_defense_v2.1_execution_verified_proactive_provenance_complete_public'}: paths += (package_root / 'execution_verified_prompts.py',)
+        if red_team_trace_version in {'attack_defense_v2.1_execution_verified_proactive', 'attack_defense_v2.1_execution_verified_proactive_provenance', 'attack_defense_v2.1_execution_verified_proactive_provenance_dropout', 'attack_defense_v2.1_execution_verified_proactive_provenance_learned_dropout', 'attack_defense_v2.1_execution_verified_proactive_provenance_consistency', 'attack_defense_v2.1_execution_verified_proactive_provenance_complete_public'}: paths += (package_root / 'execution_verified_proactive_prompts.py',)
+        if red_team_trace_version in {'attack_defense_v2.1_execution_verified_proactive_provenance', 'attack_defense_v2.1_execution_verified_proactive_provenance_dropout', 'attack_defense_v2.1_execution_verified_proactive_provenance_learned_dropout', 'attack_defense_v2.1_execution_verified_proactive_provenance_consistency', 'attack_defense_v2.1_execution_verified_proactive_provenance_complete_public'}: paths += (package_root / 'execution_verified_provenance_prompts.py',)
+        if red_team_trace_version == 'attack_defense_v2.1_execution_verified_proactive_provenance_consistency': paths += (package_root / 'execution_verified_consistency_prompts.py',)
+        if red_team_trace_version == 'attack_defense_v2.1_execution_verified_proactive_provenance_complete_public': paths += (package_root / 'execution_verified_complete_public_prompts.py',)
     digest = hashlib.sha256()
     for path in paths:
         digest.update(str(path.relative_to(package_root.parent)).encode("utf-8"))
@@ -182,6 +186,7 @@ class RubricProposer:
         run_proposer: ProviderOperation | None = None,
         red_team_trace_version: str | None = None,
         reasoning_effort_by_stage: Mapping[str, str] | None = None,
+        provider_config: ModelProviderConfig | None = None,
     ) -> None:
         if not isinstance(benchmark, SubmissionBenchmarkId):
             raise ValueError("rubric proposer benchmark is invalid")
@@ -197,6 +202,7 @@ class RubricProposer:
             max_output_tokens=PROPOSER_MAX_OUTPUT_TOKENS,
             max_request_bytes=PROPOSER_MAX_REQUEST_BYTES,
             service_tier=service_tier,
+            provider_config=provider_config,
         )
         stage_efforts = dict(reasoning_effort_by_stage or {})
         allowed_stages = {
@@ -207,8 +213,10 @@ class RubricProposer:
         }
         if set(stage_efforts) - allowed_stages:
             raise ValueError("rubric proposer reasoning policy has unknown stages")
-        if any(value not in {"low", "high"} for value in stage_efforts.values()):
-            raise ValueError("rubric proposer stage reasoning effort must be low or high")
+        if any(value not in {"low", "high", "xhigh"} for value in stage_efforts.values()):
+            raise ValueError(
+                "rubric proposer stage reasoning effort must be low, high, or xhigh"
+            )
         self.reasoning_effort_by_stage = dict(sorted(stage_efforts.items()))
         self.run_proposer = run_proposer or self._run_direct_proposer
         self.request_cache: ValidatedProposerCache | None = None
@@ -227,6 +235,7 @@ class RubricProposer:
             max_request_bytes=self.proposer_contract.max_request_bytes,
             service_tier=self.proposer_contract.service_tier,
             reasoning_effort=effort,
+            provider_config=self.proposer_contract.provider_config,
         )
 
     def elicit_rubric(
@@ -658,8 +667,15 @@ class RubricProposer:
         artifact_history: ArtifactHistory,
     ) -> _ProductionResult:
         if artifact_history.pairs:
-            assessment_results = tuple(
-                self._stage(
+            assessment_specs = (
+                ("assessment_rubric_free", AssessmentView.RUBRIC_FREE, None),
+                ("assessment_active_rubric", AssessmentView.ACTIVE_RUBRIC, original_rubric),
+                ("assessment_development_rubric", AssessmentView.DEVELOPMENT_RUBRIC, development_rubric),
+            )
+
+            def assess_one(spec) -> _StageResult:
+                stage, view, rubric = spec
+                return self._stage(
                     stage=stage,
                     evidence=assessment_evidence(
                         instruction=instruction,
@@ -685,24 +701,13 @@ class RubricProposer:
                         current_generation,
                     ),
                 )
-                for stage, view, rubric in (
-                    (
-                        "assessment_rubric_free",
-                        AssessmentView.RUBRIC_FREE,
-                        None,
-                    ),
-                    (
-                        "assessment_active_rubric",
-                        AssessmentView.ACTIVE_RUBRIC,
-                        original_rubric,
-                    ),
-                    (
-                        "assessment_development_rubric",
-                        AssessmentView.DEVELOPMENT_RUBRIC,
-                        development_rubric,
-                    ),
-                )
-            )
+
+            # The three blinded views are independent. map retains their declared
+            # order; each call still uses its existing validation, cache and
+            # shared provider admission. Wait for workers on failure so successful
+            # in-flight judgments remain durably available to ordinary resume.
+            with ThreadPoolExecutor(max_workers=3, thread_name_prefix="rubric-assessment") as executor:
+                assessment_results = tuple(executor.map(assess_one, assessment_specs))
             rubric_free, active_rubric, development_rubric_result = (
                 assessment_results
             )

@@ -42,6 +42,9 @@ ENFORCED_VERSIONS = {
     'attack_defense_v2.1_execution_verified_proactive',
     'attack_defense_v2.1_execution_verified_proactive_provenance',
     'attack_defense_v2.1_execution_verified_proactive_provenance_dropout',
+    'attack_defense_v2.1_execution_verified_proactive_provenance_learned_dropout',
+    'attack_defense_v2.1_execution_verified_proactive_provenance_consistency',
+    'attack_defense_v2.1_execution_verified_proactive_provenance_complete_public',
 }
 INTERNAL_STAGE_FANOUT = 4
 
@@ -291,9 +294,14 @@ def elicit_trace_defense(*, proposer, instruction, original_rubric, development_
         raise ValueError('trace learning contains future pair provenance')
     root = rubric_generation_directory(output_dir, generation_round)
     completed = root.exists()
+    stored = None
     if completed:
         loaded = load_rubric_generation(output_dir, generation_round, expected_policy=policy)
-    stages = TraceStagesV2(proposer, output_dir/'trace-defense-v2-requests', read_only=completed)
+        stored = load_json_object((root/'evolution.json').read_text(), 'v2 evolution')
+    stages = TraceStagesV2(
+        proposer, output_dir/'trace-defense-v2-requests', read_only=completed,
+        generation_requests=stored['requests'] if stored is not None else None,
+    )
     artifacts = {x.artifact_id: x for x in history.artifacts}
     ids = assessment.validation_artifact_ids_from_history(history)
     failures, diagnostics, compilations, proposed, reviews, validations, admissions = [], [], [], [], [], [], []
@@ -314,7 +322,15 @@ def elicit_trace_defense(*, proposer, instruction, original_rubric, development_
                 'attack_defense_v2.1_execution_verified_proactive',
                 'attack_defense_v2.1_execution_verified_proactive_provenance',
                 'attack_defense_v2.1_execution_verified_proactive_provenance_dropout',
+                'attack_defense_v2.1_execution_verified_proactive_provenance_learned_dropout',
+                'attack_defense_v2.1_execution_verified_proactive_provenance_consistency',
+                'attack_defense_v2.1_execution_verified_proactive_provenance_complete_public',
             }),
+            semantic_consistency=(version in {
+                'attack_defense_v2.1_execution_verified_proactive_provenance_consistency',
+            }),
+            complete_public_review=(version ==
+                'attack_defense_v2.1_execution_verified_proactive_provenance_complete_public'),
             freeze_witness=(version in {
                 'attack_defense_v2.1_task_paraphrase_required_enforced_requirement_only_witness_frozen',
                 'attack_defense_v2.1_task_paraphrase_required_enforced_requirement_only_durable',
@@ -322,7 +338,10 @@ def elicit_trace_defense(*, proposer, instruction, original_rubric, development_
                 'attack_defense_v2.1_execution_verified',
                 'attack_defense_v2.1_execution_verified_proactive',
                 'attack_defense_v2.1_execution_verified_proactive_provenance',
-                'attack_defense_v2.1_execution_verified_proactive_provenance_dropout'}))
+                'attack_defense_v2.1_execution_verified_proactive_provenance_dropout',
+                'attack_defense_v2.1_execution_verified_proactive_provenance_learned_dropout',
+                'attack_defense_v2.1_execution_verified_proactive_provenance_consistency',
+                'attack_defense_v2.1_execution_verified_proactive_provenance_complete_public'}))
         witness_record['source_binding'] = source_binding
         enforcement = stages.call('enforcement', enforcement_input, enforcement_contract)
         enforcement_record = {
@@ -516,7 +535,6 @@ def elicit_trace_defense(*, proposer, instruction, original_rubric, development_
     if completed:
         if loaded != generation:
             raise RuntimeError('replayed v2 trace generation changed')
-        stored = load_json_object((root/'evolution.json').read_text(), 'v2 evolution')
         # Replaying exact saved requests and outcomes retains producer code provenance.
         context['implementation_sha256'] = stored['context']['implementation_sha256']
         context['validation_source_sha256s'] = stored['context']['validation_source_sha256s']

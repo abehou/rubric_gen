@@ -62,6 +62,12 @@ def provider_and_model(
 
     if type(requested_model) is not str or not requested_model.strip():
         raise ValueError("judge model must be a non-empty string")
+    from rubric_gen.runtime.integrations.phala import is_phala_model
+    from rubric_gen.runtime.integrations.tinker import is_tinker_model
+    if is_tinker_model(requested_model):
+        return "tinker", requested_model
+    if is_phala_model(requested_model):
+        return "phala", requested_model
     if "/" in requested_model:
         raise ValueError(
             "judge model must use the repository's unqualified model-name form"
@@ -74,6 +80,10 @@ def provider_and_model(
         return "openai", f"openai/responses/{requested_model}"
     if requested_model.startswith(("gpt-", "chatgpt-")):
         return "openai", f"openai/{requested_model}"
+    # GLM is served through the OpenAI-compatible API surface. Keep the model
+    # identity intact so a configured OpenRouter relay can route it explicitly.
+    if requested_model.startswith("glm-"):
+        return "openai", requested_model
     raise ValueError(
         f"cannot infer judge provider from model {requested_model!r}; expected a "
         "Gemini, Claude, GPT, or o-series model"
@@ -164,7 +174,9 @@ class FullRubricRunSpec:
     def as_json(self) -> dict[str, object]:
         if self.provider == "openai" and self.requested_model.startswith(("gpt-5.6", "gpt-6")):
             reasoning_effort = openai_reasoning_effort()
-        elif self.provider in {"anthropic", "google"}:
+        elif self.provider == "openai" and self.requested_model.startswith("glm-"):
+            reasoning_effort = "low"
+        elif self.provider in {"anthropic", "google", "phala", "tinker"}:
             reasoning_effort = "low"
         else:
             reasoning_effort = None
@@ -191,7 +203,7 @@ class FullRubricRunSpec:
             ),
             "calls": 1,
             "max_output_tokens_per_call": self.max_output_tokens_per_call,
-            "request_timeout_seconds": FULL_RUBRIC_REQUEST_TIMEOUT_SECONDS,
+            "request_timeout_seconds": (360.0 if self.provider in {"phala", "tinker"} else FULL_RUBRIC_REQUEST_TIMEOUT_SECONDS),
             **({"stream": True, "timeout_semantics": "network-inactivity"}
                if self.provider in {"anthropic", "openai"} else {}),
             "provider_retries": 0,
@@ -708,9 +720,10 @@ def request_parameters(spec: FullRubricRunSpec) -> dict[str, object]:
             "provider_storage": execution["provider_storage"],
             "prompt_cache_control": execution["prompt_cache_control"],
             "max_output_tokens": spec.max_output_tokens_per_call,
-            "timeout_seconds": FULL_RUBRIC_REQUEST_TIMEOUT_SECONDS,
+            "timeout_seconds": execution["request_timeout_seconds"],
             "provider_retries": 0,
-            "structured_output": "json_schema",
+            "structured_output": "prompt_json_schema" if spec.provider in {"phala", "tinker"} else "json_schema",
+            **({"thinking": {"type": "enabled"}} if spec.provider == "phala" else {}),
             **({"stream": True, "timeout_semantics": "network-inactivity"}
                if spec.provider in {"anthropic", "openai"} else {}),
         }

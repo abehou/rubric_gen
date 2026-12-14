@@ -59,6 +59,7 @@ class GeminiClient:
         self,
         prompt: str,
         *,
+        system_instruction: str | None = None,
         response_schema: dict[str, Any] | None = None,
         thinking_level: str | None = None,
         max_output_tokens: int | None = None,
@@ -68,6 +69,7 @@ class GeminiClient:
         return self.response_with_metadata(
             self._generate_content_payload(
                 prompt,
+                system_instruction=system_instruction,
                 response_schema=response_schema,
                 thinking_level=thinking_level,
                 max_output_tokens=max_output_tokens,
@@ -78,6 +80,7 @@ class GeminiClient:
         self,
         prompt: str,
         *,
+        system_instruction: str | None = None,
         response_schema: dict[str, Any] | None = None,
         thinking_level: str | None = None,
         max_output_tokens: int | None = None,
@@ -88,6 +91,7 @@ class GeminiClient:
             data=json.dumps(
                 self.request_body(
                     prompt,
+                    system_instruction=system_instruction,
                     response_schema=response_schema,
                     thinking_level=thinking_level,
                     max_output_tokens=max_output_tokens,
@@ -118,6 +122,7 @@ class GeminiClient:
         self,
         prompt: str,
         *,
+        system_instruction: str | None = None,
         response_schema: dict[str, Any] | None = None,
         thinking_level: str | None = None,
         max_output_tokens: int | None = None,
@@ -138,7 +143,7 @@ class GeminiClient:
                 "responseMimeType": "application/json",
                 "responseJsonSchema": response_schema,
             })
-        return {
+        body: dict[str, Any] = {
             "contents": [
                 {
                     "parts": [
@@ -148,6 +153,13 @@ class GeminiClient:
             ],
             "generationConfig": generation_config,
         }
+        if system_instruction is not None:
+            if type(system_instruction) is not str or not system_instruction.strip():
+                raise ValueError("Gemini system_instruction must be nonempty")
+            body["systemInstruction"] = {
+                "parts": [{"text": system_instruction}],
+            }
+        return body
 
     def api_key(self) -> str:
         key = os.environ.get(self.api_key_env)

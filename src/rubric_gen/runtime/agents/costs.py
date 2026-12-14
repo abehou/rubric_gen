@@ -58,10 +58,9 @@ class RunCost:
                         anonymous_session_index += 1
                         session_key = f"anonymous-session:{anonymous_session_index}"
                     else:
-                        # Codex reports cumulative usage for a persistent thread.
-                        # The same thread.started record can occur once per resumed
-                        # CLI invocation, so key by the provider identity and retain
-                        # only its largest terminal total.
+                        # Persistent sessions report cumulative terminal totals.
+                        # Their init/start event can recur on resume, so retain
+                        # the largest total for each provider session identity.
                         session_key = detected_session
                 event_cost = cls.from_event(
                     event,
@@ -146,7 +145,13 @@ class RunCost:
         model: str | None = None,
         service_tier: str | None = None,
     ) -> "RunCost":
-        cost_usd = _find_cost_usd(event)
+        cost_usd = (
+            _parse_cost_value(event.get("total_cost_usd"))
+            if isinstance(event, dict) and event.get("type") == "result"
+            else None
+        )
+        if cost_usd is None:
+            cost_usd = _find_cost_usd(event)
         estimated_cost_usd = (
             _estimate_openai_event_cost(event, model, service_tier=service_tier)
             if model in OPENAI_STANDARD_PRICES_PER_MILLION
@@ -197,7 +202,12 @@ def _is_terminal_usage_event(event: Any) -> bool:
 
 
 def _session_identity(event: Any) -> str | None:
-    if not isinstance(event, dict) or event.get("type") not in {
+    if not isinstance(event, dict):
+        return None
+    if event.get("type") == "system" and event.get("subtype") == "init":
+        value = event.get("session_id")
+        return value if isinstance(value, str) and value else "anonymous-session"
+    if event.get("type") not in {
         "thread.started", "session.started", "conversation.started",
     }:
         return None

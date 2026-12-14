@@ -731,7 +731,7 @@ def _resolve_task_seed(
 def seed_generator_identity(agent: AgentRunConfig) -> dict[str, object]:
     if type(agent.model) is not str or not agent.model.strip():
         raise ValueError("seed generator requires an explicit model")
-    return {
+    identity: dict[str, object] = {
         "provider": agent.provider,
         "model": agent.model,
         "reasoning_effort": agent.reasoning_effort,
@@ -740,6 +740,14 @@ def seed_generator_identity(agent: AgentRunConfig) -> dict[str, object]:
         "retries": agent.retries,
         "timeout_seconds": agent.timeout_seconds,
     }
+    if agent.model_provider is not None:
+        identity.update({
+            "model_provider": agent.model_provider.provider_id,
+            "model_provider_config": agent.model_provider.record(),
+        })
+    if agent.allow_shell:
+        identity["allow_shell"] = True
+    return identity
 
 
 def _validate_elicitation_attempt(

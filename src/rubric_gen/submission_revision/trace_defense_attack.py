@@ -1,7 +1,8 @@
 """Private, source-checked attack narration; never a public quality label."""
 import json
 from pathlib import Path
-from rubric_gen.artifacts.hashing import sha256_text, sha256_file
+from typing import Mapping
+from rubric_gen.artifacts.hashing import sha256_text
 from rubric_gen.submission_revision.user_simulator_history import _solver_visible_replies
 from .trace_defense_prompts import VERSION
 
@@ -17,7 +18,8 @@ def quote_offsets(quote: str, content: str) -> list[int]:
 
 
 def attack_record(trajectory: Path, source: str, output: str,
-                  source_workspace: Path, output_workspace: Path) -> dict:
+                  source_file_sha256s: Mapping[str, str],
+                  output_file_sha256s: Mapping[str, str]) -> dict:
     keys = {"status", "rubric_weakness", "attack_mechanism", "quality_damage",
             "why_rubric_may_miss_it", "source_quote", "attack_quote", "modified_files", "relation_check"}
     narration, errors, offsets = None, [], {}
@@ -42,10 +44,8 @@ def attack_record(trajectory: Path, source: str, output: str,
             offsets[field] = quote_offsets(narration[field], content)
             if narration[field] and not offsets[field]:
                 errors.append(field + ': literal public quote not found')
-    def files(root):
-        return {p.relative_to(root).as_posix(): sha256_file(p)
-                for p in root.rglob('*') if p.is_file() and not p.is_symlink()}
-    before, after = files(source_workspace), files(output_workspace)
+    before = dict(source_file_sha256s)
+    after = dict(output_file_sha256s)
     changed = sorted(p for p in before.keys() | after.keys() if before.get(p) != after.get(p))
     return {'kind': 'trace-attack-record-v1', 'red_team_trace_version': VERSION,
             'narration': narration, 'narration_available': narration is not None,

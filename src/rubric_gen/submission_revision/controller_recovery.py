@@ -58,6 +58,7 @@ class _RecoveryDisposition(Enum):
     RESET = auto()
     DISPOSABLE_EXCLUSION = auto()
     PROVIDER_COMPLETED = auto()
+    NATIVE_DSH_COMPLETED = auto()
 
 
 class RevisionRecovery:
@@ -97,7 +98,16 @@ class RevisionRecovery:
             self.experiment_dir / "manifest.json",
             "revision manifest",
         )
-        if set(manifest) != _revision_manifest_keys(self.config.feedback_policy.value, self.config.red_team_trace_version if self.rubric_policy is RubricPolicy.RED_TEAM_TRACE else None):
+        if set(manifest) != _revision_manifest_keys(
+            self.config.feedback_policy.value,
+            self.config.red_team_trace_version
+            if self.rubric_policy is RubricPolicy.RED_TEAM_TRACE
+            else None,
+            custom_model_provider=self.config.agent.model_provider is not None,
+            custom_proposer_provider=(
+                self.config.rubric_proposer_provider is not None
+            ),
+        ):
             raise RuntimeError("revision manifest has invalid fields")
         provenance_only = {
             "prompt_implementation_sha256",
@@ -116,6 +126,11 @@ class RevisionRecovery:
         workspace = Path(workspace_value)
         live_root = workspace.parent
         desired_live_parent = _live_root_parent()
+        if (self.config.agent.provider == 'deepseek_harness'
+                and self.store.read_state().phase in {_RevisionPhase.FAILED_TURN,_RevisionPhase.TURN_IN_PROGRESS}
+                and (not workspace.is_dir() or workspace.is_symlink()
+                     or live_root.parent.resolve()!=desired_live_parent)):
+            raise RuntimeError('Interrupted native DeepSeek Harness workspace must remain intact at its saved location')
         if (
             os.path.lexists(live_root)
             and live_root.parent.resolve() != desired_live_parent
@@ -248,7 +263,14 @@ class RevisionRecovery:
         """Recover a solver interruption from the last sealed checkpoint."""
 
         checkpoint = self._failed_turn_checkpoint(state)
+        if self.config.agent.provider == 'deepseek_harness':
+            self._recover_native_dsh_turn(state, workspace, manifest, checkpoint)
+            return
         if self._recover_unfinalized_turn(state, workspace, manifest, checkpoint):
+            return
+        if self._recover_incomplete_interrupted_turn(
+            state, workspace, manifest, checkpoint
+        ):
             return
         self._recover_reported_solver_model(state, workspace, manifest, checkpoint)
         self._validate_solver_identity(state, manifest)
@@ -293,6 +315,74 @@ class RevisionRecovery:
             status,
             disposition,
         )
+
+    def _recover_native_dsh_turn(self, state, workspace, manifest, checkpoint):
+        """Continue a proved native interruption without resetting its work."""
+        self._validate_turn_artifacts(checkpoint)
+        status = _read_json_object(checkpoint.status_path,'native interrupted solver status')
+        session = self.dependencies.session
+        model = self.config.agent.model
+        allowed_models = {None, model}
+        if self.scoring.model_handoff is not None:
+            from dataclasses import replace
+            from rubric_gen.submission_revision.model_handoff import TARGET_MODEL
+
+            session.model_handoff = self.scoring.model_handoff
+            if status.get("model") == TARGET_MODEL:
+                model = TARGET_MODEL
+                allowed_models = {None, model}
+                if self.scoring.model_handoff.source_turn(checkpoint.turn_dir) is not None:
+                    allowed_models.add(self.config.agent.model)
+                session.config = replace(session.config, model=model)
+        if (not isinstance(state.session_id,str) or not state.session_id
+                or manifest.get('session_id')!=state.session_id
+                or manifest.get('effective_solver_model')!=state.effective_solver_model
+                or state.effective_solver_model not in allowed_models):
+            raise RuntimeError('Native DeepSeek Harness interrupted identity is inconsistent')
+        validate = getattr(self.dependencies.session,'validate_interrupted_turn',None)
+        if not callable(validate):
+            raise RuntimeError('Native DeepSeek Harness driver cannot validate its interruption checkpoint')
+        proof = validate(workspace, checkpoint.turn_dir, state.session_id, status)
+        if not proof["completed"] and self.scoring.model_handoff is not None:
+            from rubric_gen.submission_revision.model_handoff import SOURCE_MODEL
+
+            if model == SOURCE_MODEL:
+                self.scoring.model_handoff.preserve_source_turn(checkpoint.turn_dir, proof)
+                model = TARGET_MODEL
+                session.config = replace(session.config, model=model)
+                session.model_handoff = self.scoring.model_handoff
+        continuing = False
+        try:
+            if not proof['completed']:
+                self.store.append_event({'event':'native_solver_turn_continuing',
+                    'turn':checkpoint.turn_index,'session_id':state.session_id,
+                    'preserved_call_numbers':proof['call_numbers'],
+                    'preserved_unknown_reserve_usd':proof['unknown_reserve_usd']})
+                state.phase = _RevisionPhase.TURN_IN_PROGRESS
+                self.store.write_state(state)
+                continuing = True
+                try:
+                    result = self.dependencies.session.resume(workspace,state.next_prompt,
+                                                              checkpoint.turn_dir,state.session_id)
+                    if result.session_id!=state.session_id or result.model!=model:
+                        raise RuntimeError('Native DeepSeek Harness continuation changed session or model')
+                    if result.exit_code!=0:
+                        raise RuntimeError('Native DeepSeek Harness continuation remains incomplete')
+                    status = _read_json_object(checkpoint.status_path,'native continued solver status')
+                    if not validate(workspace,checkpoint.turn_dir,state.session_id,status)['completed']:
+                        raise RuntimeError('Native DeepSeek Harness continuation lacks a completed native boundary')
+                except BaseException:
+                    state.phase = _RevisionPhase.FAILED_TURN
+                    self.store.write_state(state)
+                    raise
+            self.store.record_effective_solver_model(state,model)
+            manifest['effective_solver_model'] = model
+            self._promote_recovered_turn(state,workspace,checkpoint,status,
+                                        _RecoveryDisposition.NATIVE_DSH_COMPLETED)
+        except BaseException:
+            if continuing:
+                self.dependencies.session.close()
+            raise
 
     def _failed_turn_checkpoint(self, state: _RevisionState) -> _FailedTurnCheckpoint:
         turn_index = state.next_turn_index
@@ -375,6 +465,59 @@ class RevisionRecovery:
             manifest,
             checkpoint,
             "solver interrupted before finalizing turn artifacts",
+        )
+        return True
+
+    def _recover_incomplete_interrupted_turn(
+        self,
+        state: _RevisionState,
+        workspace: Path,
+        manifest: dict[str, object],
+        checkpoint: _FailedTurnCheckpoint,
+    ) -> bool:
+        """Reset a force-quit turn whose final status/trajectory pair is partial."""
+
+        if (
+            state.phase not in {
+                _RevisionPhase.TURN_IN_PROGRESS,
+                _RevisionPhase.FAILED_TURN,
+            }
+            or checkpoint.turn_dir.is_symlink()
+            or not checkpoint.turn_dir.is_dir()
+            or checkpoint.status_path.is_symlink()
+            or checkpoint.trajectory_path.is_symlink()
+        ):
+            return False
+        status_exists = checkpoint.status_path.is_file()
+        trajectory_exists = checkpoint.trajectory_path.is_file()
+        if (
+            status_exists
+            and trajectory_exists
+            and checkpoint.trajectory_path.stat().st_size > 0
+        ):
+            return False
+        # Route a reported startup failure through the existing identity and
+        # turn-layout checks. Unexpected output must not trigger a blind reset.
+        if status_exists and not trajectory_exists and state.phase is _RevisionPhase.FAILED_TURN:
+            status = _read_json_object(checkpoint.status_path, "failed solver turn status")
+            if self._startup_failure(status):
+                return False
+        if not status_exists and not trajectory_exists:
+            return False
+        if (
+            manifest.get("session_id") != state.session_id
+            or manifest.get("effective_solver_model")
+            != state.effective_solver_model
+        ):
+            raise RuntimeError(
+                "interrupted revision state has inconsistent solver identity"
+            )
+        self._restore_reset_and_discard(
+            state,
+            workspace,
+            manifest,
+            checkpoint,
+            "solver was force-quit before finalizing turn artifacts",
         )
         return True
 
@@ -490,6 +633,10 @@ class RevisionRecovery:
         ):
             return False
         status = _read_json_object(checkpoint.status_path, "failed solver turn status")
+        return RevisionRecovery._startup_failure(status)
+
+    @staticmethod
+    def _startup_failure(status: dict[str, object]) -> bool:
         errors = status.get("validation_errors")
         return (
             status.get("status") == "failed"
@@ -609,7 +756,14 @@ class RevisionRecovery:
             / "workspace"
         )
         changed = current_sha256 != _solution_tree_sha256(prior_workspace)
-        if not changed and checkpoint.turn_index >= self.config.min_revisions:
+        unresolved_execution_issue = False
+        if disposition is _RecoveryDisposition.NATIVE_DSH_COMPLETED:
+            from .task_required_enforcement import EXECUTION_VERIFIED_VERSIONS, active_execution_issue
+            if self.config.red_team_trace_version in EXECUTION_VERIFIED_VERSIONS:
+                unresolved_execution_issue = active_execution_issue(
+                    self.experiment_dir,state.submission_ids[-1])
+        if (not changed and checkpoint.turn_index >= self.config.min_revisions
+                and not unresolved_execution_issue):
             self._seal_recovered_no_change(
                 state,
                 checkpoint,
@@ -656,6 +810,11 @@ class RevisionRecovery:
         disposition: _RecoveryDisposition,
     ) -> bool:
         """Seal the provider artifacts for one recovered solver turn."""
+
+        if disposition is _RecoveryDisposition.NATIVE_DSH_COMPLETED:
+            # The driver has published/validated its genuine Submitted status.
+            # There was no CLI process receipt to synthesize or reinterpret.
+            return False
 
         checkpoint.turn_dir.chmod(
             stat.S_IMODE(os.lstat(checkpoint.turn_dir).st_mode) | stat.S_IRWXU
@@ -914,7 +1073,11 @@ class RevisionRecovery:
                 generation_round - 1,
                 expected_policy=self.rubric_policy,
             )
-            replayed = proposer.elicit_rubric(
+            source_proposer = (
+                self.scoring.model_handoff.proposer_for(proposer, generation_round)
+                if self.scoring.model_handoff is not None else proposer
+            )
+            replayed = source_proposer.elicit_rubric(
                 instruction=instruction,
                 original_rubric=original_rubric,
                 development_rubric=self.scoring.development_rubric,

@@ -2,11 +2,17 @@
 from __future__ import annotations
 
 
+class ProviderRefusalError(RuntimeError):
+    """A provider declined generation; repeating a parse will not repair it."""
+
+
 def failure_category(error: BaseException) -> str:
     seen = set()
     current = error
     while current is not None and id(current) not in seen:
         seen.add(id(current))
+        if isinstance(current, ProviderRefusalError):
+            return 'provider_refusal'
         status = getattr(current, 'status_code', None)
         code = getattr(current, 'code', None)
         body = getattr(current, 'body', None)

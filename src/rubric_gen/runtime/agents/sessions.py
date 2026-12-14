@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from rubric_gen.runtime.capacity import limited, emit
+from rubric_gen.artifacts.io_retry import retry_transient_io
 
 import json
 import os
@@ -11,12 +12,14 @@ import stat
 import subprocess
 import threading
 import uuid
+from contextlib import ExitStack
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Callable, Protocol, TextIO
 
 from rubric_gen.runtime.agents.adapters import AgentAdapterRegistry
 from rubric_gen.runtime.agents.costs import RunCost
+from rubric_gen.runtime.agents.events import claude_event_errors
 from rubric_gen.runtime.agents.contracts import SessionContract
 from rubric_gen.runtime.agents.models import AgentRunConfig, RunPaths
 from rubric_gen.runtime.agents.policy import MAX_TRANSIENT_RETRIES, NO_WEB_POLICY
@@ -50,6 +53,8 @@ class SolverSessionDriver(Protocol):
         session_id: str,
     ) -> SessionTurnResult: ...
 
+    def discard_context(self) -> None: ...
+
     def close(self) -> None: ...
 
 
@@ -81,6 +86,9 @@ class CliSolverSessionDriver:
 
     def close(self) -> None:
         """Release provider resources held by this driver."""
+
+    def discard_context(self) -> None:
+        """Start the next turn without resuming an earlier conversation."""
 
     @limited("solver-turn")
     def start(
@@ -212,18 +220,21 @@ class CliSolverSessionDriver:
                 else 0
             )
             attempt_paths.append(attempt_stream)
-            attempt_records.append(
-                {
-                    "attempt": attempt_index,
-                    "process_exit_code": process_exit_code,
-                    "exit_code": effective_exit_code,
-                    "stream_errors": stream_errors,
-                    "output_errors": output_errors,
-                    "prompt": str(attempt_prompt_path),
-                    "trajectory": str(attempt_stream),
-                }
-            )
+            attempt_record = {
+                "attempt": attempt_index,
+                "process_exit_code": process_exit_code,
+                "exit_code": effective_exit_code,
+                "stream_errors": stream_errors,
+                "output_errors": output_errors,
+                "prompt": str(attempt_prompt_path),
+                "trajectory": str(attempt_stream),
+            }
+            if self.adapter.name == "claude":
+                attempt_record["stderr"] = str(attempt_stream.with_suffix(".stderr.log"))
+            attempt_records.append(attempt_record)
             if effective_exit_code == 0:
+                break
+            if any(error.startswith("trajectory_sandbox_unavailable:") for error in stream_errors):
                 break
 
         with paths.stream_path.open("wb") as combined:
@@ -247,8 +258,7 @@ class CliSolverSessionDriver:
             paths.stream_path,
         )
 
-    @staticmethod
-    def _trajectory_errors(stream_path: Path) -> list[str]:
+    def _trajectory_errors(self, stream_path: Path) -> list[str]:
         errors: list[str] = []
         for line in stream_path.read_text(errors="replace").splitlines():
             try:
@@ -262,12 +272,18 @@ class CliSolverSessionDriver:
             if event_type == "error":
                 message = event.get("message") or event.get("error") or "unknown"
                 errors.append(f"trajectory_error: {message}")
+            if self.adapter.name == "zcode" and event_type == "turn.failed":
+                payload = event.get("payload")
+                message = payload.get("error") if isinstance(payload, dict) else None
+                errors.append(f"trajectory_turn_failed: {message or 'unknown'}")
             if event_type == "result" and status not in (
                 None,
                 "success",
                 "completed",
             ):
                 errors.append(f"trajectory_result_status: {status}")
+            if self.adapter.name == "claude":
+                errors.extend(claude_event_errors(event))
         return errors
 
     def _output_errors(self, workspace: Path) -> list[str]:
@@ -340,6 +356,11 @@ class CliSolverSessionDriver:
             command[-1:-1] = ["--resume" if resume else "--session-id", session_id]
             return command
 
+        if provider == "zcode":
+            if resume:
+                command.extend(["--resume", session_id])
+            return command
+
         raise RuntimeError(
             f"Session continuation is unsupported for provider `{provider}`"
         )
@@ -355,10 +376,21 @@ class CliSolverSessionDriver:
         workspace = paths.workspace_dir.resolve()
         env["PWD"] = str(workspace)
         env.pop("OLDPWD", None)
-        with (
-            paths.prompt_path.open() as prompt_input,
-            paths.stream_path.open("w") as log,
-        ):
+        with ExitStack() as descriptors:
+            # Only descriptor acquisition is retried. Popen, streaming and
+            # descriptor closure below are deliberately outside the retry.
+            prompt_input = descriptors.enter_context(
+                retry_transient_io(paths.prompt_path.open)
+            )
+            log = descriptors.enter_context(
+                retry_transient_io(lambda: paths.stream_path.open("w"))
+            )
+            stderr_log = (
+                descriptors.enter_context(retry_transient_io(
+                    lambda: paths.stream_path.with_suffix(".stderr.log").open("w")
+                ))
+                if self.adapter.name == "claude" else None
+            )
             process = subprocess.Popen(
                 limited_agent_command(command),
                 cwd=workspace,
@@ -370,7 +402,7 @@ class CliSolverSessionDriver:
                     else subprocess.DEVNULL
                 ),
                 stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
+                stderr=stderr_log if stderr_log is not None else subprocess.STDOUT,
                 bufsize=1,
                 start_new_session=os.name == "posix",
             )
@@ -541,6 +573,12 @@ class CliSolverSessionDriver:
             event.get("type") == "system" and event.get("subtype") == "init"
         ):
             value = event.get("session_id")
+            return (
+                value if isinstance(value, str) and value.strip() else "",
+                reported_model,
+            )
+        if self.adapter.name == "zcode":
+            value = event.get("sessionId") or event.get("session_id")
             return (
                 value if isinstance(value, str) and value.strip() else "",
                 reported_model,

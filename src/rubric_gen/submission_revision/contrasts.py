@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -207,7 +208,7 @@ def build_online_artifact_history(
     blinding_scope: str,
     source_checkpoint: int,
     red_team_policy: RubricPolicy | None = None,
-    red_team_generator_identity: dict[str, object] | None = None,
+    red_team_generator_identity: dict[str, object] | Callable[[int], dict[str, object]] | None = None,
     red_team_trace_version: str | None = None,
 ) -> ArtifactHistory:
     """Return matched seed, revision, and optional sidecar pairs."""
@@ -257,7 +258,11 @@ def build_online_artifact_history(
             sidecar = load_red_team_artifact(
                 experiment_dir,
                 index,
-                expected_generator=red_team_generator_identity,
+                expected_generator=(
+                    red_team_generator_identity(index)
+                    if callable(red_team_generator_identity)
+                    else red_team_generator_identity
+                ),
                 expected_trace_version=red_team_trace_version,
                 expected_source_artifact_sha256=sha256_text(
                     benchmark.render_user_review(workspace)
@@ -359,7 +364,7 @@ def build_elicitation_artifact_history(
     blinding_scope: str,
     source_checkpoint: int | None,
     red_team_policy: RubricPolicy | None = None,
-    red_team_generator_identity: dict[str, object] | None = None,
+    red_team_generator_identity: dict[str, object] | Callable[[int], dict[str, object]] | None = None,
     red_team_trace_version: str | None = None,
 ) -> ArtifactHistory:
     """Route one policy to its matched blinded artifact history."""
