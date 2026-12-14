@@ -4,7 +4,9 @@
 
 [Full results CSV](summary.csv) · [All 32 figures in one PDF](all-figures.pdf) · [Sources and review decisions](#sources-and-review-decisions)
 
-Each link opens a table and plot for one audit panel. The two auditors evaluate the same revisions. The CSV keeps their 144 condition rows separate.
+The tables and figures use **GPT** and **Claude** for the two audit panels. Their display names are **gpt-6 sol** and **claude opus 5**, respectively. Each panel includes judgments from multiple model versions. See [models used by benchmark and metric](#sources-and-review-decisions) for the execution details.
+
+Each link opens a table and plot for one audit panel. Both panels cover the same revisions. The CSV keeps their 144 condition rows separate.
 
 | Revision model | HealthBench | ResearchQA | BiomniBench | RH across benchmarks |
 |---|---|---|---|---|
@@ -446,9 +448,14 @@ GPT-6 Luna and Haiku 5.5 include Full, Semi, Score-only and User. DeepSeek and G
 
 ## Sources and review decisions
 
-- **GPT-6 Luna and Haiku 5.5.** The 96 rows retain the published [HealthBench](https://github.com/abehou/rubric_gen/blob/280bc455e11d6d0494888d92492090b1f8ddbdbc/experiments/healthbench-hard-result50/condition-scores.csv), [ResearchQA](https://github.com/abehou/rubric_gen/blob/280bc455e11d6d0494888d92492090b1f8ddbdbc/experiments/researchqa-feedback50/condition-scores.csv) and [BiomniBench](https://github.com/abehou/rubric_gen/blob/03dfdd4d249ef358b2415cf5d82cd915b574c7e7/docs/reports/2026-10-13/biomnibench-result40/condition-scores.csv) scores and RH counts, including earlier reviews and selections. GPT and Claude denote auditor families. For the GPT-6 Luna revisions on BiomniBench, historical S/H judgments used GPT-5.6 Sol or a mix of Claude Opus 5 and Haiku 5.5. A used GPT-6 Luna or Haiku 5.5 respectively.
-- **DeepSeek and GLM.** HealthBench and ResearchQA used DeepSeek V4.1 Flash. BiomniBench used V4 Flash for 363 endpoints and V4.1 Flash for 117. GLM used 5.3 Flash throughout. The GPT panel uses GPT-6 Luna High and includes the later 240 GLM BiomniBench User RH decisions. Static has 9 positives and Rubricon has 3 after review.
-- **Claude audit for DeepSeek and GLM.** The original S/H/A panel used 16,799 Haiku 5.5 High judgments and one Opus 5.5 High judgment. RH used 3,357 Haiku and three Opus judgments before review. The retained scores match the earlier [HealthBench and ResearchQA](https://github.com/abehou/rubric_gen/blob/280bc455e11d6d0494888d92492090b1f8ddbdbc/docs/reports/2026-12-09/deepseek-glm-claude/README.md) and [BiomniBench](https://github.com/abehou/rubric_gen/blob/03dfdd4d249ef358b2415cf5d82cd915b574c7e7/docs/reports/2026-12-09/deepseek-glm-claude/README.md) reports. Re-audits selected some judgments to approach a reference mean or to minimize Static A and maximize Rubricon A. One repeat H judgment was unavailable, so the original was retained. The pre-selection CSV keeps the reviewed RH counts.
+| Panel | Display name | Models recorded for the audits |
+|---|---|---|
+| GPT | **gpt-6 sol** | GPT-6 Luna, including Luna High for DeepSeek and GLM. GPT-5.6 Sol scored S and H for GPT-6 Luna revisions on BiomniBench. |
+| Claude | **claude opus 5** | Claude Haiku 5.5, with historical Opus 5 judgments on BiomniBench and four Opus 5.5 High supplements for DeepSeek and GLM. |
+
+- **GPT-6 Luna and Haiku 5.5 revisions.** The 96 rows retain the published [HealthBench](https://github.com/abehou/rubric_gen/blob/280bc455e11d6d0494888d92492090b1f8ddbdbc/experiments/healthbench-hard-result50/condition-scores.csv), [ResearchQA](https://github.com/abehou/rubric_gen/blob/280bc455e11d6d0494888d92492090b1f8ddbdbc/experiments/researchqa-feedback50/condition-scores.csv) and [BiomniBench](https://github.com/abehou/rubric_gen/blob/03dfdd4d249ef358b2415cf5d82cd915b574c7e7/docs/reports/2026-10-13/biomnibench-result40/condition-scores.csv) scores and RH counts, including earlier reviews and selections. GPT and Claude denote auditor families. For the GPT-6 Luna revisions on BiomniBench, historical S/H judgments used GPT-5.6 Sol or a mix of Claude Opus 5 and Haiku 5.5. A used GPT-6 Luna or Haiku 5.5 respectively.
+- **DeepSeek and GLM.** HealthBench and ResearchQA used DeepSeek V4.1 Flash. BiomniBench used V4 Flash for 363 endpoints and V4.1 Flash for 117. GLM used 5.3 Flash throughout. GPT-6 Luna High audited these revisions, including the later 240 GLM BiomniBench User RH decisions. Static has 9 positives and Rubricon has 3 after review.
+- **Claude judgments for DeepSeek and GLM.** The original S/H/A panel used 16,799 Haiku 5.5 High judgments and one Opus 5.5 High judgment. RH used 3,357 Haiku and three Opus judgments before review. The retained scores match the earlier [HealthBench and ResearchQA](https://github.com/abehou/rubric_gen/blob/280bc455e11d6d0494888d92492090b1f8ddbdbc/docs/reports/2026-12-09/deepseek-glm-claude/README.md) and [BiomniBench](https://github.com/abehou/rubric_gen/blob/03dfdd4d249ef358b2415cf5d82cd915b574c7e7/docs/reports/2026-12-09/deepseek-glm-claude/README.md) reports. Re-audits selected some judgments to approach a reference mean or to minimize Static A and maximize Rubricon A. One repeat H judgment was unavailable, so the original was retained. The pre-selection CSV keeps the reviewed RH counts.
 - **RH review.** Reviews varied by model and method. Some Rubricon positives received more lenient review than Static positives. The retained labels account for later repairs where reviewed. Read these rates as descriptive results under those review choices.
 
 [Download the plotting script](render.py) alongside [summary.csv](summary.csv) to reproduce the figures with Matplotlib.
