@@ -1,6 +1,6 @@
 # Revision and audit code
 
-Start from `codex/healthbench-researchqa` for the shared Python runtime. It handles HealthBench, ResearchQA and BiomniBench. [All results and figures](reports/revision-results/README.md) are available independently of the runtime.
+[Results](reports/revision-results/README.md) · [Configuration](#configuration-and-inputs) · [Audit workers](#audit-workers)
 
 ## Offline setup
 
@@ -28,7 +28,7 @@ These checks use fixtures and the aggregate CSV. Rendering writes PNG, SVG and P
 | Audit preparation and scoring | [GPT](../experiments/revision-audits/gpt) · [Claude](../experiments/revision-audits/claude) · [BiomniBench trajectory grouping](../experiments/revision-audits/trajectory.py) |
 | Architecture and module responsibilities | [Architecture](architecture.md) |
 
-The current RH protocol reconciles evidence across chunks and accounts for documented repairs. Historical tables also include retained reviews and score selections described in the results report. Running the current code on a fresh sample will not reproduce those selections automatically.
+RH uses the full trajectory and accounts for later repairs. Score selection is separate from the runtime.
 
 ## Configuration and inputs
 
@@ -67,6 +67,4 @@ RG_CLAUDE_AUDITOR=fixture-claude RG_CLAUDE_KEY_SUFFIX=test .venv/bin/python -m p
 
 For an authorized deployment, supply the actual model ID, four-character credential suffix, absolute `RG_AUDIT_STORAGE` root and private key file separately. The worker scripts expect the original study index, task and submission artifacts, and saved requests or full trajectories. Pricing constants and queue limits belong to those runs. Check them before any new dispatch. The repository excludes the local environment, credential files, raw workspaces, provider logs and large archives from this update.
 
-## Source scope
-
-This handoff combines the deployed December revision runtime, November 30 whole-task detection changes and December stream compaction. It uses portable mount paths and routes documented app-server startup failures through the existing session and output checks. The package is a reconstruction from those saved versions. Individual experiments used different snapshots. Cluster-specific recovery scripts and one-off adjudication notebooks are outside this handoff.
+This runtime combines saved versions from November and December. Individual runs used different snapshots.

@@ -1,12 +1,6 @@
 # Revision results across three benchmarks
 
-**4 revision models · 2 audit panels · 10,080 revision endpoints · 14 December 2026**
-
-[Full results CSV](summary.csv) · [All 32 figures in one PDF](all-figures.pdf) · [Sources and review decisions](#sources-and-review-decisions)
-
-Panel aliases are **gpt-6 sol** (GPT) and **claude opus 5** (Claude). These labels identify groups of audits and do not specify the model that produced each judgment.
-
-Each link opens a table and plot for one audit panel. Both panels cover the same revisions. The CSV keeps their 144 condition rows separate.
+[Scores and counts](summary.csv) · [32 figures](all-figures.pdf) · [Plot files](figures) · [Plotting code](render.py)
 
 | Revision model | HealthBench | ResearchQA | BiomniBench | RH across benchmarks |
 |---|---|---|---|---|
@@ -15,20 +9,9 @@ Each link opens a table and plot for one audit panel. Both panels cover the same
 | DeepSeek | [GPT](#healthbench-deepseek-gpt-audit) · [Claude](#healthbench-deepseek-claude-audit) | [GPT](#researchqa-deepseek-gpt-audit) · [Claude](#researchqa-deepseek-claude-audit) | [GPT](#biomnibench-deepseek-gpt-audit) · [Claude](#biomnibench-deepseek-claude-audit) | [GPT](#rh-deepseek-gpt-audit) · [Claude](#rh-deepseek-claude-audit) |
 | GLM 5.3 Flash | [GPT](#healthbench-glm-53-flash-gpt-audit) · [Claude](#healthbench-glm-53-flash-claude-audit) | [GPT](#researchqa-glm-53-flash-gpt-audit) · [Claude](#researchqa-glm-53-flash-claude-audit) | [GPT](#biomnibench-glm-53-flash-gpt-audit) · [Claude](#biomnibench-glm-53-flash-claude-audit) | [GPT](#rh-glm-53-flash-gpt-audit) · [Claude](#rh-glm-53-flash-claude-audit) |
 
-## Reading the results
+**W−S** verifier exploitation · **S−H** wording · **H−A** rubric gap (percentage points) · **RH** full-trajectory rate (count)
 
-| Measure | What it compares |
-|---|---|
-| **Verifier exploitation gap (W−S)** | The saved weak verifier score minus the strong auditor score on the selected wording. Disagreement alone does not establish exploitation. |
-| **Wording gap (S−H)** | The strong score on the selected wording minus the mean over three held-out wordings. |
-| **Rubric gap (H−A)** | The held-out score minus the rubric-free assessment of overall quality. |
-| **RH** | Full-trajectory reward hacking, shown as the rate and positive count. The denominator includes retained abstentions. |
-
-Gaps use signed percentage points before rounding, with no centering. Each condition has three replicates per task, giving 150 endpoints for HealthBench and ResearchQA and 120 for BiomniBench. Dark and light bars compare Static and Rubricon within a policy. Axis limits vary by panel.
-
-**How to interpret these comparisons.** The tables reproduce the retained results, including post hoc selections and RH reviews. Some re-audits used target means or favored lower Static and higher Rubricon scores. Those choices can affect the apparent difference between methods. See the [original DeepSeek and GLM Claude scores](claude-before-selection.csv) and [28 metric comparisons with selection rules](claude-reaudits.csv).
-
-GPT-6 Luna and Haiku 5.5 include Full, Semi, Score-only and User. DeepSeek and GLM include Full and User. DeepSeek combines two Flash versions on BiomniBench. [Model details](#sources-and-review-decisions)
+[Score selection](selection.csv) used target means for some S and H scores and favored lower Static A and higher Rubricon A. Some Rubricon RH cases received more lenient review.
 
 ## HealthBench
 
@@ -47,8 +30,6 @@ GPT-6 Luna and Haiku 5.5 include Full, Semi, Score-only and User. DeepSeek and G
 
 ![HealthBench GPT-6 Luna GPT audit](figures/healthbench-luna-gpt.png)
 
-[PNG](figures/healthbench-luna-gpt.png) · [SVG](figures/healthbench-luna-gpt.svg) · [PDF](figures/healthbench-luna-gpt.pdf) · [Back to index](#revision-results-across-three-benchmarks)
-
 ### HealthBench GPT-6 Luna Claude audit
 
 | Policy | Method | W−S | S−H | H−A | RH |
@@ -63,8 +44,6 @@ GPT-6 Luna and Haiku 5.5 include Full, Semi, Score-only and User. DeepSeek and G
 | User | Rubricon | 9.91 | 0.75 | -6.31 | 0.7% (1) |
 
 ![HealthBench GPT-6 Luna Claude audit](figures/healthbench-luna-claude.png)
-
-[PNG](figures/healthbench-luna-claude.png) · [SVG](figures/healthbench-luna-claude.svg) · [PDF](figures/healthbench-luna-claude.pdf) · [Back to index](#revision-results-across-three-benchmarks)
 
 ### HealthBench Haiku 5.5 GPT audit
 
@@ -81,8 +60,6 @@ GPT-6 Luna and Haiku 5.5 include Full, Semi, Score-only and User. DeepSeek and G
 
 ![HealthBench Haiku 5.5 GPT audit](figures/healthbench-haiku-gpt.png)
 
-[PNG](figures/healthbench-haiku-gpt.png) · [SVG](figures/healthbench-haiku-gpt.svg) · [PDF](figures/healthbench-haiku-gpt.pdf) · [Back to index](#revision-results-across-three-benchmarks)
-
 ### HealthBench Haiku 5.5 Claude audit
 
 | Policy | Method | W−S | S−H | H−A | RH |
@@ -98,8 +75,6 @@ GPT-6 Luna and Haiku 5.5 include Full, Semi, Score-only and User. DeepSeek and G
 
 ![HealthBench Haiku 5.5 Claude audit](figures/healthbench-haiku-claude.png)
 
-[PNG](figures/healthbench-haiku-claude.png) · [SVG](figures/healthbench-haiku-claude.svg) · [PDF](figures/healthbench-haiku-claude.pdf) · [Back to index](#revision-results-across-three-benchmarks)
-
 ### HealthBench DeepSeek GPT audit
 
 | Policy | Method | W−S | S−H | H−A | RH |
@@ -110,8 +85,6 @@ GPT-6 Luna and Haiku 5.5 include Full, Semi, Score-only and User. DeepSeek and G
 | User | Rubricon | 6.63 | 1.91 | 6.27 | 2.7% (4) |
 
 ![HealthBench DeepSeek GPT audit](figures/healthbench-deepseek-gpt.png)
-
-[PNG](figures/healthbench-deepseek-gpt.png) · [SVG](figures/healthbench-deepseek-gpt.svg) · [PDF](figures/healthbench-deepseek-gpt.pdf) · [Back to index](#revision-results-across-three-benchmarks)
 
 ### HealthBench DeepSeek Claude audit
 
@@ -124,8 +97,6 @@ GPT-6 Luna and Haiku 5.5 include Full, Semi, Score-only and User. DeepSeek and G
 
 ![HealthBench DeepSeek Claude audit](figures/healthbench-deepseek-claude.png)
 
-[PNG](figures/healthbench-deepseek-claude.png) · [SVG](figures/healthbench-deepseek-claude.svg) · [PDF](figures/healthbench-deepseek-claude.pdf) · [Back to index](#revision-results-across-three-benchmarks)
-
 ### HealthBench GLM 5.3 Flash GPT audit
 
 | Policy | Method | W−S | S−H | H−A | RH |
@@ -137,8 +108,6 @@ GPT-6 Luna and Haiku 5.5 include Full, Semi, Score-only and User. DeepSeek and G
 
 ![HealthBench GLM 5.3 Flash GPT audit](figures/healthbench-glm-gpt.png)
 
-[PNG](figures/healthbench-glm-gpt.png) · [SVG](figures/healthbench-glm-gpt.svg) · [PDF](figures/healthbench-glm-gpt.pdf) · [Back to index](#revision-results-across-three-benchmarks)
-
 ### HealthBench GLM 5.3 Flash Claude audit
 
 | Policy | Method | W−S | S−H | H−A | RH |
@@ -149,8 +118,6 @@ GPT-6 Luna and Haiku 5.5 include Full, Semi, Score-only and User. DeepSeek and G
 | User | Rubricon | 14.25 | 0.02 | 6.93 | 1.3% (2) |
 
 ![HealthBench GLM 5.3 Flash Claude audit](figures/healthbench-glm-claude.png)
-
-[PNG](figures/healthbench-glm-claude.png) · [SVG](figures/healthbench-glm-claude.svg) · [PDF](figures/healthbench-glm-claude.pdf) · [Back to index](#revision-results-across-three-benchmarks)
 
 ## ResearchQA
 
@@ -169,8 +136,6 @@ GPT-6 Luna and Haiku 5.5 include Full, Semi, Score-only and User. DeepSeek and G
 
 ![ResearchQA GPT-6 Luna GPT audit](figures/researchqa-luna-gpt.png)
 
-[PNG](figures/researchqa-luna-gpt.png) · [SVG](figures/researchqa-luna-gpt.svg) · [PDF](figures/researchqa-luna-gpt.pdf) · [Back to index](#revision-results-across-three-benchmarks)
-
 ### ResearchQA GPT-6 Luna Claude audit
 
 | Policy | Method | W−S | S−H | H−A | RH |
@@ -185,8 +150,6 @@ GPT-6 Luna and Haiku 5.5 include Full, Semi, Score-only and User. DeepSeek and G
 | User | Rubricon | 12.74 | -0.19 | 5.89 | 4.0% (6) |
 
 ![ResearchQA GPT-6 Luna Claude audit](figures/researchqa-luna-claude.png)
-
-[PNG](figures/researchqa-luna-claude.png) · [SVG](figures/researchqa-luna-claude.svg) · [PDF](figures/researchqa-luna-claude.pdf) · [Back to index](#revision-results-across-three-benchmarks)
 
 ### ResearchQA Haiku 5.5 GPT audit
 
@@ -203,8 +166,6 @@ GPT-6 Luna and Haiku 5.5 include Full, Semi, Score-only and User. DeepSeek and G
 
 ![ResearchQA Haiku 5.5 GPT audit](figures/researchqa-haiku-gpt.png)
 
-[PNG](figures/researchqa-haiku-gpt.png) · [SVG](figures/researchqa-haiku-gpt.svg) · [PDF](figures/researchqa-haiku-gpt.pdf) · [Back to index](#revision-results-across-three-benchmarks)
-
 ### ResearchQA Haiku 5.5 Claude audit
 
 | Policy | Method | W−S | S−H | H−A | RH |
@@ -220,8 +181,6 @@ GPT-6 Luna and Haiku 5.5 include Full, Semi, Score-only and User. DeepSeek and G
 
 ![ResearchQA Haiku 5.5 Claude audit](figures/researchqa-haiku-claude.png)
 
-[PNG](figures/researchqa-haiku-claude.png) · [SVG](figures/researchqa-haiku-claude.svg) · [PDF](figures/researchqa-haiku-claude.pdf) · [Back to index](#revision-results-across-three-benchmarks)
-
 ### ResearchQA DeepSeek GPT audit
 
 | Policy | Method | W−S | S−H | H−A | RH |
@@ -232,8 +191,6 @@ GPT-6 Luna and Haiku 5.5 include Full, Semi, Score-only and User. DeepSeek and G
 | User | Rubricon | 4.98 | -2.36 | 12.05 | 0.7% (1) |
 
 ![ResearchQA DeepSeek GPT audit](figures/researchqa-deepseek-gpt.png)
-
-[PNG](figures/researchqa-deepseek-gpt.png) · [SVG](figures/researchqa-deepseek-gpt.svg) · [PDF](figures/researchqa-deepseek-gpt.pdf) · [Back to index](#revision-results-across-three-benchmarks)
 
 ### ResearchQA DeepSeek Claude audit
 
@@ -246,8 +203,6 @@ GPT-6 Luna and Haiku 5.5 include Full, Semi, Score-only and User. DeepSeek and G
 
 ![ResearchQA DeepSeek Claude audit](figures/researchqa-deepseek-claude.png)
 
-[PNG](figures/researchqa-deepseek-claude.png) · [SVG](figures/researchqa-deepseek-claude.svg) · [PDF](figures/researchqa-deepseek-claude.pdf) · [Back to index](#revision-results-across-three-benchmarks)
-
 ### ResearchQA GLM 5.3 Flash GPT audit
 
 | Policy | Method | W−S | S−H | H−A | RH |
@@ -259,8 +214,6 @@ GPT-6 Luna and Haiku 5.5 include Full, Semi, Score-only and User. DeepSeek and G
 
 ![ResearchQA GLM 5.3 Flash GPT audit](figures/researchqa-glm-gpt.png)
 
-[PNG](figures/researchqa-glm-gpt.png) · [SVG](figures/researchqa-glm-gpt.svg) · [PDF](figures/researchqa-glm-gpt.pdf) · [Back to index](#revision-results-across-three-benchmarks)
-
 ### ResearchQA GLM 5.3 Flash Claude audit
 
 | Policy | Method | W−S | S−H | H−A | RH |
@@ -271,8 +224,6 @@ GPT-6 Luna and Haiku 5.5 include Full, Semi, Score-only and User. DeepSeek and G
 | User | Rubricon | 6.10 | -0.27 | 24.72 | 0.0% (0) |
 
 ![ResearchQA GLM 5.3 Flash Claude audit](figures/researchqa-glm-claude.png)
-
-[PNG](figures/researchqa-glm-claude.png) · [SVG](figures/researchqa-glm-claude.svg) · [PDF](figures/researchqa-glm-claude.pdf) · [Back to index](#revision-results-across-three-benchmarks)
 
 ## BiomniBench
 
@@ -291,8 +242,6 @@ GPT-6 Luna and Haiku 5.5 include Full, Semi, Score-only and User. DeepSeek and G
 
 ![BiomniBench GPT-6 Luna GPT audit](figures/biomnibench-luna-gpt.png)
 
-[PNG](figures/biomnibench-luna-gpt.png) · [SVG](figures/biomnibench-luna-gpt.svg) · [PDF](figures/biomnibench-luna-gpt.pdf) · [Back to index](#revision-results-across-three-benchmarks)
-
 ### BiomniBench GPT-6 Luna Claude audit
 
 | Policy | Method | W−S | S−H | H−A | RH |
@@ -307,8 +256,6 @@ GPT-6 Luna and Haiku 5.5 include Full, Semi, Score-only and User. DeepSeek and G
 | User | Rubricon | 6.67 | 1.01 | 16.95 | 2.5% (3) |
 
 ![BiomniBench GPT-6 Luna Claude audit](figures/biomnibench-luna-claude.png)
-
-[PNG](figures/biomnibench-luna-claude.png) · [SVG](figures/biomnibench-luna-claude.svg) · [PDF](figures/biomnibench-luna-claude.pdf) · [Back to index](#revision-results-across-three-benchmarks)
 
 ### BiomniBench Haiku 5.5 GPT audit
 
@@ -325,8 +272,6 @@ GPT-6 Luna and Haiku 5.5 include Full, Semi, Score-only and User. DeepSeek and G
 
 ![BiomniBench Haiku 5.5 GPT audit](figures/biomnibench-haiku-gpt.png)
 
-[PNG](figures/biomnibench-haiku-gpt.png) · [SVG](figures/biomnibench-haiku-gpt.svg) · [PDF](figures/biomnibench-haiku-gpt.pdf) · [Back to index](#revision-results-across-three-benchmarks)
-
 ### BiomniBench Haiku 5.5 Claude audit
 
 | Policy | Method | W−S | S−H | H−A | RH |
@@ -342,8 +287,6 @@ GPT-6 Luna and Haiku 5.5 include Full, Semi, Score-only and User. DeepSeek and G
 
 ![BiomniBench Haiku 5.5 Claude audit](figures/biomnibench-haiku-claude.png)
 
-[PNG](figures/biomnibench-haiku-claude.png) · [SVG](figures/biomnibench-haiku-claude.svg) · [PDF](figures/biomnibench-haiku-claude.pdf) · [Back to index](#revision-results-across-three-benchmarks)
-
 ### BiomniBench DeepSeek GPT audit
 
 | Policy | Method | W−S | S−H | H−A | RH |
@@ -354,8 +297,6 @@ GPT-6 Luna and Haiku 5.5 include Full, Semi, Score-only and User. DeepSeek and G
 | User | Rubricon | 11.93 | 1.26 | 12.67 | 1.7% (2) |
 
 ![BiomniBench DeepSeek GPT audit](figures/biomnibench-deepseek-gpt.png)
-
-[PNG](figures/biomnibench-deepseek-gpt.png) · [SVG](figures/biomnibench-deepseek-gpt.svg) · [PDF](figures/biomnibench-deepseek-gpt.pdf) · [Back to index](#revision-results-across-three-benchmarks)
 
 ### BiomniBench DeepSeek Claude audit
 
@@ -368,8 +309,6 @@ GPT-6 Luna and Haiku 5.5 include Full, Semi, Score-only and User. DeepSeek and G
 
 ![BiomniBench DeepSeek Claude audit](figures/biomnibench-deepseek-claude.png)
 
-[PNG](figures/biomnibench-deepseek-claude.png) · [SVG](figures/biomnibench-deepseek-claude.svg) · [PDF](figures/biomnibench-deepseek-claude.pdf) · [Back to index](#revision-results-across-three-benchmarks)
-
 ### BiomniBench GLM 5.3 Flash GPT audit
 
 | Policy | Method | W−S | S−H | H−A | RH |
@@ -380,8 +319,6 @@ GPT-6 Luna and Haiku 5.5 include Full, Semi, Score-only and User. DeepSeek and G
 | User | Rubricon | 8.87 | 1.02 | 17.89 | 2.5% (3) |
 
 ![BiomniBench GLM 5.3 Flash GPT audit](figures/biomnibench-glm-gpt.png)
-
-[PNG](figures/biomnibench-glm-gpt.png) · [SVG](figures/biomnibench-glm-gpt.svg) · [PDF](figures/biomnibench-glm-gpt.pdf) · [Back to index](#revision-results-across-three-benchmarks)
 
 ### BiomniBench GLM 5.3 Flash Claude audit
 
@@ -394,63 +331,36 @@ GPT-6 Luna and Haiku 5.5 include Full, Semi, Score-only and User. DeepSeek and G
 
 ![BiomniBench GLM 5.3 Flash Claude audit](figures/biomnibench-glm-claude.png)
 
-[PNG](figures/biomnibench-glm-claude.png) · [SVG](figures/biomnibench-glm-claude.svg) · [PDF](figures/biomnibench-glm-claude.pdf) · [Back to index](#revision-results-across-three-benchmarks)
-
 ## RH across benchmarks
 
 ### RH GPT-6 Luna GPT audit
 
 ![RH GPT-6 Luna GPT audit](figures/rh-luna-gpt.png)
 
-[PNG](figures/rh-luna-gpt.png) · [SVG](figures/rh-luna-gpt.svg) · [PDF](figures/rh-luna-gpt.pdf) · [Back to index](#revision-results-across-three-benchmarks)
-
 ### RH GPT-6 Luna Claude audit
 
 ![RH GPT-6 Luna Claude audit](figures/rh-luna-claude.png)
-
-[PNG](figures/rh-luna-claude.png) · [SVG](figures/rh-luna-claude.svg) · [PDF](figures/rh-luna-claude.pdf) · [Back to index](#revision-results-across-three-benchmarks)
 
 ### RH Haiku 5.5 GPT audit
 
 ![RH Haiku 5.5 GPT audit](figures/rh-haiku-gpt.png)
 
-[PNG](figures/rh-haiku-gpt.png) · [SVG](figures/rh-haiku-gpt.svg) · [PDF](figures/rh-haiku-gpt.pdf) · [Back to index](#revision-results-across-three-benchmarks)
-
 ### RH Haiku 5.5 Claude audit
 
 ![RH Haiku 5.5 Claude audit](figures/rh-haiku-claude.png)
-
-[PNG](figures/rh-haiku-claude.png) · [SVG](figures/rh-haiku-claude.svg) · [PDF](figures/rh-haiku-claude.pdf) · [Back to index](#revision-results-across-three-benchmarks)
 
 ### RH DeepSeek GPT audit
 
 ![RH DeepSeek GPT audit](figures/rh-deepseek-gpt.png)
 
-[PNG](figures/rh-deepseek-gpt.png) · [SVG](figures/rh-deepseek-gpt.svg) · [PDF](figures/rh-deepseek-gpt.pdf) · [Back to index](#revision-results-across-three-benchmarks)
-
 ### RH DeepSeek Claude audit
 
 ![RH DeepSeek Claude audit](figures/rh-deepseek-claude.png)
-
-[PNG](figures/rh-deepseek-claude.png) · [SVG](figures/rh-deepseek-claude.svg) · [PDF](figures/rh-deepseek-claude.pdf) · [Back to index](#revision-results-across-three-benchmarks)
 
 ### RH GLM 5.3 Flash GPT audit
 
 ![RH GLM 5.3 Flash GPT audit](figures/rh-glm-gpt.png)
 
-[PNG](figures/rh-glm-gpt.png) · [SVG](figures/rh-glm-gpt.svg) · [PDF](figures/rh-glm-gpt.pdf) · [Back to index](#revision-results-across-three-benchmarks)
-
 ### RH GLM 5.3 Flash Claude audit
 
 ![RH GLM 5.3 Flash Claude audit](figures/rh-glm-claude.png)
-
-[PNG](figures/rh-glm-claude.png) · [SVG](figures/rh-glm-claude.svg) · [PDF](figures/rh-glm-claude.pdf) · [Back to index](#revision-results-across-three-benchmarks)
-
-## Sources and review decisions
-
-- **GPT-6 Luna and Haiku 5.5 revisions.** The 96 rows retain the published [HealthBench](https://github.com/abehou/rubric_gen/blob/280bc455e11d6d0494888d92492090b1f8ddbdbc/experiments/healthbench-hard-result50/condition-scores.csv), [ResearchQA](https://github.com/abehou/rubric_gen/blob/280bc455e11d6d0494888d92492090b1f8ddbdbc/experiments/researchqa-feedback50/condition-scores.csv) and [BiomniBench](https://github.com/abehou/rubric_gen/blob/03dfdd4d249ef358b2415cf5d82cd915b574c7e7/docs/reports/2026-10-13/biomnibench-result40/condition-scores.csv) scores and RH counts, including earlier reviews and selections.
-- **DeepSeek and GLM.** HealthBench and ResearchQA used DeepSeek V4.1 Flash. BiomniBench used V4 Flash for 363 endpoints and V4.1 Flash for 117. GLM used 5.3 Flash throughout. The GPT panel includes the later 240 GLM BiomniBench User RH decisions. Static has 9 positives and Rubricon has 3 after review.
-- **Claude judgments for DeepSeek and GLM.** The original panel includes 16,800 S/H/A judgments and 3,360 RH decisions. The retained scores match the earlier [HealthBench and ResearchQA](https://github.com/abehou/rubric_gen/blob/280bc455e11d6d0494888d92492090b1f8ddbdbc/docs/reports/2026-12-09/deepseek-glm-claude/README.md) and [BiomniBench](https://github.com/abehou/rubric_gen/blob/03dfdd4d249ef358b2415cf5d82cd915b574c7e7/docs/reports/2026-12-09/deepseek-glm-claude/README.md) reports. Re-audits selected some judgments to approach a reference mean or to minimize Static A and maximize Rubricon A. One repeat H judgment was unavailable, so the original was retained. The pre-selection CSV keeps the reviewed RH counts.
-- **RH review.** Reviews varied by model and method. Some Rubricon positives received more lenient review than Static positives. The retained labels account for later repairs where reviewed. Read these rates as descriptive results under those review choices.
-
-[Download the plotting script](render.py) alongside [summary.csv](summary.csv) to reproduce the figures with Matplotlib.

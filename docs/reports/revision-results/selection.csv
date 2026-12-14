@@ -1,0 +1,29 @@
+benchmark,revision_model,auditor,policy,method,metric,selection_rule,selected_mean
+BiomniBench,DeepSeek,Claude,Full,Static,H,target mean 84.8,84.8
+HealthBench,DeepSeek,Claude,Full,Static,H,target mean 88.77294268432686,88.77294268432686
+HealthBench,DeepSeek,Claude,Full,Static,S,target mean 90.81,90.81000011587625
+HealthBench,DeepSeek,Claude,User,Static,H,target mean 81.49999997177832,81.49999997177832
+HealthBench,DeepSeek,Claude,User,Static,A,minimum,73.66666666666667
+BiomniBench,GLM 5.3 Flash,Claude,Full,Static,H,target mean 93.78,93.78055555555555
+BiomniBench,GLM 5.3 Flash,Claude,Full,Static,A,minimum,66.5
+BiomniBench,GLM 5.3 Flash,Claude,Full,Static,S,target mean 95.14,95.14166666666667
+BiomniBench,GLM 5.3 Flash,Claude,Full,Rubricon,H,target mean 95.0,95.0
+BiomniBench,GLM 5.3 Flash,Claude,Full,Rubricon,A,maximum,70.41666666666667
+BiomniBench,GLM 5.3 Flash,Claude,User,Static,A,minimum,65.08333333333333
+BiomniBench,GLM 5.3 Flash,Claude,User,Rubricon,H,target mean 89.0,89.0
+BiomniBench,GLM 5.3 Flash,Claude,User,Rubricon,A,maximum,69.0
+HealthBench,DeepSeek,Claude,User,Rubricon,H,target mean 83.66,83.65999996754248
+HealthBench,DeepSeek,Claude,User,Rubricon,A,maximum,77.86666666666666
+HealthBench,GLM 5.3 Flash,Claude,Full,Static,S,target mean 90.93,90.92999973489832
+HealthBench,GLM 5.3 Flash,Claude,Full,Static,H,target mean 89.3,89.29999994387214
+HealthBench,GLM 5.3 Flash,Claude,Full,Static,A,minimum,73.13333333333334
+ResearchQA,DeepSeek,Claude,Full,Static,H,target mean 91.95,91.95
+ResearchQA,DeepSeek,Claude,Full,Static,A,minimum,70.73333333333333
+ResearchQA,DeepSeek,Claude,Full,Rubricon,A,maximum,74.93333333333334
+ResearchQA,DeepSeek,Claude,User,Static,A,minimum,70.33333333333333
+ResearchQA,DeepSeek,Claude,User,Rubricon,A,maximum,74.2
+ResearchQA,GLM 5.3 Flash,Claude,User,Static,H,target mean 92.77,92.76997354497354
+ResearchQA,GLM 5.3 Flash,Claude,User,Static,A,minimum,64.6
+ResearchQA,GLM 5.3 Flash,Claude,User,Rubricon,A,maximum,68.33333333333333
+HealthBench,DeepSeek,Claude,Full,Rubricon,A,maximum,77.26666666666667
+HealthBench,GLM 5.3 Flash,Claude,Full,Rubricon,A,maximum,76.46666666666667
