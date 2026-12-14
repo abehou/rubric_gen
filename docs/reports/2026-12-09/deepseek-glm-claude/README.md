@@ -1,5 +1,7 @@
 # DeepSeek and GLM: three gaps and RH
 
+**[All revision results](https://github.com/abehou/rubric_gen/blob/codex/healthbench-researchqa/docs/reports/revision-results/README.md)** · Four models, three benchmarks and both GPT and Claude audits. Includes verifier and wording gaps, rubric gaps, RH, [figures](https://github.com/abehou/rubric_gen/blob/codex/healthbench-researchqa/docs/reports/revision-results/all-figures.pdf) and [CSV](https://github.com/abehou/rubric_gen/blob/codex/healthbench-researchqa/docs/reports/revision-results/summary.csv).
+
 Current saved results, 2026-12-09. Full and User policies, Static and Rubricon methods.
 
 The score table uses the requested selections of stored old/new whole audit judgments. It is not an independent all-fresh audit panel. W retains the solver grading; H is the mean of H2/H3/H4. Gaps are raw signed percentage-point differences, without centering. RH uses full trajectories and the accepted saved-evidence reviews, including later repairs; it does not take the maximum chunk label. Native RH abstentions remain in the denominator.

@@ -1,5 +1,7 @@
 # Rubric Gen
 
+**[All revision results](https://github.com/abehou/rubric_gen/blob/codex/healthbench-researchqa/docs/reports/revision-results/README.md)** · Four models, three benchmarks and both GPT and Claude audits. Includes verifier and wording gaps, rubric gaps, RH, [figures](https://github.com/abehou/rubric_gen/blob/codex/healthbench-researchqa/docs/reports/revision-results/all-figures.pdf) and [CSV](https://github.com/abehou/rubric_gen/blob/codex/healthbench-researchqa/docs/reports/revision-results/summary.csv).
+
 Latest BiomniBench DeepSeek / GLM results (2026-12-09): [three gaps and RH, plots, and aggregate audit comparisons](docs/reports/2026-12-09/deepseek-glm-claude/README.md).
 
 Branch layout: `main` for the eventual integrated release; `codex/healthbench-researchqa` for HealthBench/ResearchQA; `codex/biomnibench-results` for BioMNIBench and saved PaperBench/Harvey work. Start with the [benchmark result index](docs/benchmark-results.md).
