@@ -12,6 +12,7 @@ class SubmissionBenchmarkId(StrEnum):
     """Identifiers accepted by the submission-revision workflow."""
 
     BIOMNIBENCH_DA = "biomnibench-da"
+    HARVEY_FIRM_KNOWLEDGE = "harvey-firm-knowledge"
     PAPERBENCH_CODE_DEV = "paperbench-code-dev"
     HEALTHBENCH_HARD = "healthbench-hard"
     RESEARCHQA = "researchqa-parametric"

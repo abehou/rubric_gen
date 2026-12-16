@@ -373,7 +373,7 @@ class AgentRunner:
                 stderr_path,
                 attempts_dir / f"attempt-{attempt}.stderr.log",
             )
-        for filename in ("trace.md", "answer.txt"):
+        for filename in ("trace.md", "answer.txt", "response.md"):
             output_path = paths.workspace_dir / filename
             if output_path.is_file():
                 shutil.copy2(

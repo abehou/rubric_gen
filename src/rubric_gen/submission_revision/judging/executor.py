@@ -547,6 +547,8 @@ class JudgeExecutor:
                 "benchmarks/answer_only/contract.py",
                 package_dir / "benchmarks" / "answer_only" / "contract.py",
             ))
+        elif resolved is SubmissionBenchmarkId.HARVEY_FIRM_KNOWLEDGE:
+            sources.append(("benchmarks/firm_knowledge.py", package_dir / "benchmarks" / "firm_knowledge.py"))
         elif resolved is SubmissionBenchmarkId.BIOMNIBENCH_DA:
             sources.append(
                 (

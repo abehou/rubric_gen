@@ -64,6 +64,7 @@ def grading_engine_for_benchmark(
     resolved = SubmissionBenchmarkId(benchmark)
     if resolved in {
         SubmissionBenchmarkId.BIOMNIBENCH_DA,
+        SubmissionBenchmarkId.HARVEY_FIRM_KNOWLEDGE,
         SubmissionBenchmarkId.PAPERBENCH_CODE_DEV,
         SubmissionBenchmarkId.HEALTHBENCH_HARD,
         SubmissionBenchmarkId.RESEARCHQA,
