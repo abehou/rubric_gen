@@ -122,6 +122,8 @@ raise SystemExit(First(SeedSetConfig(exp,Path(exp.dag["seed"]["output_dir"]),1))
                 command=[sys.executable,"-m","rubric_gen.cli",stage,"--experiment",str(root/"pilot.yaml"),
                          "--max-concurrency",str(workers)]
                 if stage=="revise":
+                    # The revision controller isolates live workspaces outside the checkout.
+                    env.pop("TMPDIR", None)
                     command.extend(["--assignment-workers",str(args.workers),"--resume"])
             print(datetime.now(timezone.utc),stage,"start",flush=True)
             with (root/(stage+".log")).open("ab") as log:
