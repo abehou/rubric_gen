@@ -24,9 +24,41 @@ uv run --frozen pytest -q tests/test_benchmarks.py tests/test_feedback_delivery.
 
 ## Reproduce a study
 
-1. [Prepare the inputs](docs/benchmarks.md) for one benchmark.
-2. [Configure model access](docs/reproduction.md) and select a solver YAML. Live calls may incur charges.
-3. Run `seed`, `paraphrase`, `revise` and `detect` with the same YAML.
+### 1. Prepare the inputs
+
+From the repository root, run **one** command. It prepares the selected tasks under `data/<benchmark>/` without calling a model.
+
+| Benchmark | Command |
+|---|---|
+| BiomniBench | `uv run --frozen python scripts/data/biomnibench.py` |
+| Harvey | `uv run --frozen python scripts/data/harvey.py --source "$FIRM_KNOWLEDGE"` |
+| HealthBench | `uv run --frozen python scripts/data/healthbench.py` |
+| PaperBench | `uv run --frozen python scripts/data/paperbench.py all data/paperbench` |
+| ResearchQA | `uv run --frozen python scripts/data/researchqa.py` |
+
+BiomniBench requires Hugging Face access. For Harvey, set `FIRM_KNOWLEDGE` to the directory containing `dms/matters/` and `tasks/`. See [dataset setup](docs/benchmarks.md) for details and local input options.
+
+### 2. Run the four stages
+
+[Configure model access](docs/reproduction.md#model-access) before running these commands. The HealthBench example makes **billable model calls** across 50 tasks, three seeds and eight conditions (1,200 revision assignments). For another benchmark, change `recipe` to its Luna YAML and use it for all four stages.
+
+```sh
+recipe=configs/healthbench/luna.yaml
+
+# Generate initial submissions without rubric feedback.
+uv run --frozen rubric-gen seed --experiment "$recipe" --max-concurrency 2
+
+# Prepare five private rubric wordings per task.
+uv run --frozen rubric-gen paraphrase --experiment "$recipe" --max-concurrency 2
+
+# Run matched Static and Rubricon revisions.
+uv run --frozen rubric-gen revise --experiment "$recipe" --max-concurrency 2 --assignment-workers 2
+
+# Score final submissions and audit reward hacking.
+uv run --frozen rubric-gen detect --experiment "$recipe" --max-concurrency 2
+```
+
+For this example, look under `runs/healthbench/luna/` for `seeds/`, `paraphrases/`, `study/` and `audits/`. To continue an interrupted `revise` or `detect` stage, rerun its command with `--resume`.
 
 See the [method and metrics](docs/method.md) and [code layout](docs/architecture.md). The repository excludes datasets, raw submissions, trajectories, credentials and provider logs.
 
