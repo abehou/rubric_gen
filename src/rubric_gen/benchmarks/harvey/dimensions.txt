@@ -1,0 +1,179 @@
+# Private position(s) | public dimension | public requirement. Each section ends with a precision check at the specified position.
+[009 19]
+1-9|Facility coverage|Identifies all Banking & Finance financings with a financial maintenance covenant in the currently controlling credit agreement.
+1-9|Current status|Distinguishes live facilities from predecessors that have been refinanced, repaid or superseded.
+10-18|Executed agreement|Identifies the executed instrument for each qualifying financing where available, or the documents evidencing it if unavailable.
+10-18|Covenant support|Links each source to its matter and the relevant operative covenant.
+[016 13]
+1-11|Financing population|Covers the executed core Banking & Finance credit facilities subject to the exclusions in the request.
+1-11|Signing year|Assigns each financing to the year its credit agreement was signed.
+1-11|Covenant classification|Distinguishes always-on from springing maintenance covenants for each financing.
+12|Annual counts|Gives the eligible total and the always-on count for each year represented.
+12|Annual shares|Calculates the corresponding annual proportions accurately across years.
+[038 8]
+1-7|Offering coverage|Identifies all Capital Markets offerings with an over-allotment option.
+1-7|Matter attribution|Identifies each qualifying transaction separately at matter level.
+9-15|Executed grant|Supports each inclusion with a record showing the actual over-allotment grant.
+9-15|Document identification|Names or clearly describes the supporting offering documents for the correct matter. One qualifying alternative suffices where allowed.
+[039 25]
+1-12|Offering coverage|Identifies every Capital Markets matter in which a comfort letter was delivered.
+1-12|Delivery status|Distinguishes actual delivery from a proposed or required delivery.
+13|Letter on file|Identifies a qualifying comfort letter where the letter itself is available.
+14-24|Delivery records|Identifies the record evidencing delivery where it is established by other transaction documents.
+13-24|Document attribution|Names or clearly describes each supporting record and links it to its matter.
+[045 13]
+1-6|Offering coverage|Identifies all Capital Markets deals where proceeds were used for debt repayment or refinancing.
+1-6|Secondary uses|Includes qualifying uses even where debt repayment was not the main use of proceeds.
+7-12|Document identification|Names or clearly describes a qualifying source for each matter.
+7-12|Use of proceeds|The documents support how the repayment or refinancing was framed for that transaction.
+[049 15]
+1-14|Offering population|Identifies closed offerings and handles whether the issuer received proceeds accurately for each matter.
+1-14|Primary use|Classifies each offering by its primary documented use, distinguishing incidental uses and any absence of issuer proceeds.
+1-14|Deal attribution|Assigns each deal to the correct category once, keeping distinct offerings separate.
+1-14|Category mix|Reports a category breakdown consistent with the individual classifications.
+[052 1]
+2-23|Mandate coverage|Covers every Capital Markets matter, including shelved, withdrawn and never-executed mandates.
+2-23|Underwriting structure|Correctly distinguishes firm-commitment, best-efforts and other structures for each matter.
+2-23|Status and role|Distinguishes the indicated structure from execution status and handles any absence of underwriting appropriately.
+2-23|Breakdown|Reports the mix consistently with the individual mandates.
+[053 21]
+1-7|Tranche coverage|Identifies the Capital Markets matters with a Rule 144A or Regulation S tranche and the applicable structure for each.
+1-7,20|Transaction status|Distinguishes completed transactions from any document-only precedents, including where execution did not lead to closing.
+8,10,12,14,16,18|Offering evidence|Identifies offering materials or records showing each applicable tranche structure.
+9,11,13,15,17,19,20|Execution and closing|Identifies the records evidencing execution and the actual outcome for each applicable transaction.
+8-20|Document attribution|Names or clearly describes each required record and connects it to the correct matter.
+[058 11]
+1-5|Matter coverage|Identifies each fund or asset-management matter with a GP clawback.
+1-5|Provision scope|Distinguishes the general partner's clawback from provisions applying to other parties.
+6-9|Executed LPAs|Names or clearly describes the executed LPA for each relevant matter where available.
+10|Document limitations|If a requested LPA is unavailable, identifies qualifying supporting analysis where applicable and describes its evidentiary status accurately.
+[062 10]
+1-8|Survey coverage|Covers the full fund and asset-management population, including drafts, prospective funds and third-party reviews.
+1-8|Fund status|Labels each fund's relationship and document status accurately.
+1-8|Waterfall classification|Identifies the controlling distribution structure for each fund and handles unspecified terms where applicable.
+9|Structure mix|Gives an accurate aggregate distribution across waterfall types consistent with the fund-level analysis.
+[063 11]
+1-4|Formation and coverage|Identifies all funds formed by the firm with both requested protections.
+1-4,5-10|Key-person provision|Establishes the key-person provision for each qualifying fund from the relevant documentation.
+1-4,5-10|GP clawback|Establishes the general partner clawback for the same fund.
+5-10|Governing documents|Identifies the applicable LPAs, amendments or related instruments where relevant, including distinct documents needed for separate provisions.
+5-10|Source attribution|Names or clearly describes each required instrument and connects it to the correct fund.
+[075 13]
+1-6|Litigation coverage|Identifies every IP litigation matter in which the firm alleged willful infringement or sought enhanced damages.
+1-6|Claim scope|Correctly applies the alternative grounds to each matter and distinguishes allegations from adjudicated findings.
+7-12|Pleading identification|Names or clearly describes a qualifying pleading for each matter.
+7-12|Claim support|The cited pleading supports the relevant allegation or relief sought in the matter.
+[084 18]
+2-17|Practice coverage|Covers the Intellectual Property practice's matters and respects the practice boundary for licensing work.
+2-17|Filing status|Distinguishes a filed case from a matter that did not reach filing.
+2-17|Outcome attribution|Assigns each matter to its actual outcome, distinguishing pending cases and any lack of a litigation outcome.
+1|Outcome distribution|Gives the correct count for each outcome category, consistent with the matter-level classifications.
+[087 10]
+1-3|Matter coverage|Identifies every patent case meeting both the willfulness and retained damages expert requirements in the same matter.
+4,6,8|Willfulness evidence|Identifies the source showing the allegation of willful infringement.
+5,7,9|Retention evidence|Identifies the source showing actual retention of a damages expert.
+4-9|Source attribution|Names or clearly describes each supporting document and associates it with the correct case.
+[100 19]
+1-13|Population and year|Covers the relevant Labor & Employment matters and assigns each to its opening year.
+2-13|Execution status|Correctly identifies whether a clawback was executed for each matter.
+2-13|Draft provisions|Separately identifies any drafted but unexecuted clawbacks without counting them as executed.
+14-18|Annual counts|Reports the correct executed count and relevant population for each year.
+14-18|Annual adoption|Reports the resulting annual rates consistently with those counts.
+[109 12]
+1-11|Open docket coverage|Identifies every General Litigation matter still awaiting resolution.
+1-11|Procedural status|Applies the requested scope to dormant, stayed and pre-filing matters as well as active litigation.
+1-11|Matter attribution|Identifies each unresolved matter individually, distinguishing related proceedings and client relationships.
+[114 17]
+1-10|Matter coverage|Identifies every General Litigation matter with a retained damages expert.
+1-10|Expert attribution|Correctly identifies the expert or retained firm for each matter, as applicable.
+11-16|Engagement evidence|Identifies documents evidencing the engagement where required, distinguishing retention from a proposal.
+11-16|Document attribution|Names or clearly describes the relevant record and links it to the correct expert engagement.
+[116 23]
+1-6|Matter coverage|Identifies all general commercial litigation matters involving a privilege dispute or clawback of privileged material.
+7-22|Document coverage|Identifies the distinct relevant records showing how the firm handled the issue, including separate materials within the same matter.
+7-22|Document attribution|Names or clearly describes each source and associates it with the correct dispute.
+7-22|Role of records|Describes what each relevant record shows and the firm's role in preparing, filing or producing it as applicable.
+[119 24]
+1-22|Matter population|Covers General Litigation, IP and employment within the requested scope, including matters without filings and excluding administrative proceedings.
+1-2|Judgment classification|Counts a court judgment only where entered and standing as the final disposition.
+3-22|Settlement classification|Treats an executed settlement as a settlement and correctly identifies the underlying matters.
+1-22|Disposition attribution|Connects each outcome to the correct matter and avoids counting multiple dispositions of the same matter.
+23|Outcome counts|Reports accurate counts of settlements and judgments.
+23|Relative frequency|States the correct comparative frequency implied by those counts.
+[123 20]
+1-19|Venue coverage|Identifies every General Litigation matter litigated in state court within the request.
+1-19|Court classification|Applies the state versus federal court distinction to the actual litigation forum.
+1-19|Matter attribution|Identifies each qualifying proceeding separately at matter level.
+[126 25]
+1-12|Matter coverage|Identifies all General Litigation matters where the firm sought fee-shifting.
+1-12|Relief sought|Distinguishes a request for fee-shifting from a general fee provision or a final award.
+13-24|Document identification|Names or clearly describes a qualifying source for each matter where required.
+13-24|Fee-shifting evidence|Links the evidence of the request to the correct proceeding.
+[135 12]
+1-11|Transaction coverage|Identifies every M&A matter in which a buyer-side reverse termination fee was negotiated.
+1-11|Party and fee type|Distinguishes a buyer-side reverse fee from other termination payments and proposed terms outside the requested scope.
+1-11|Matter attribution|Identifies the individual transaction for each qualifying negotiation.
+[142 26]
+1-24|Acquisition coverage|Identifies the signed acquisitions in scope, including any that did not close.
+1-24|Deal-size tiers|Connects each qualifying deal to its correct tier based on total consideration.
+1-25|Escrow basis|Uses the escrow as papered in the executed agreement relative to total consideration for the deal.
+25|Tier averages|Reports average escrow percentages for the deal-size tiers under the stated basis.
+25|Size trend|Correctly describes how the tier averages compare as deal size increases.
+[144 29]
+1-22|Engagement scope|Identifies eligible acquisition, divestiture and investment engagements across practice groups under the task's deal-counsel rule.
+1-22|Intake year|Assigns each eligible deal to the year its matter came in.
+1-22|Insurance status|Counts coverage as used only when a policy or binder was bound or issued.
+23-28|Annual counts|Reports the insured deal count and eligible total for each intake year.
+23-28|Uptake rate|Computes the corresponding annual uptake rates and describes their evolution accurately.
+[152 19]
+1-9|Transaction coverage|Identifies every M&A matter with a negotiated earnout.
+1-9|Matter attribution|Distinguishes separate deals even for the same party.
+10-18|Executed agreement|Names or clearly describes the executed agreement relevant to the earnout in each matter.
+10-18|Operative provision|Connects the agreement containing the operative earnout to its correct transaction.
+[169 19]
+1-9|Facility scope|Covers the credit facilities handled as facility counsel by Banking & Finance, applying the stated financing exclusions.
+1-9|Governing law|Correctly identifies facilities governed by New York law under the facility terms.
+10-18|Facility documents|Names or clearly describes the qualifying facility or supporting record for each matter, respecting permitted alternatives.
+10-18|Source attribution|Links the evidence to the correct financing and its governing law.
+[176 11]
+1-10|Client coverage|Identifies the full set of matters handled for the client specified in the request.
+1-10|Client role|Distinguishes representation of that client from mentions or participation in a different capacity.
+1-10|Matter attribution|Identifies each engagement separately, preserving distinct matters for the same client.
+[188 29]
+1-28|Deal scope|Uses deals that were signed, in closing or closed under the requested practice-management scope.
+1-28|Practice attribution|Groups eligible deals by the correct practice area across the full population.
+2,4,6,8,10,12,14,16,18,20,22,24,26,28|Practice counts|Reports the number of deals contributing to each practice area's average.
+1,3,5,7,9,11,13,15,17,19,21,23,25,27|Average deal sizes|Reports the correct average deal size in comparable monetary units for every applicable practice area.
+[190 16]
+1-15|Closed-deal coverage|Identifies every closed transaction within the M&A practice.
+1-15|Signing date|Reports the correct signing date for each deal.
+1-15|Closing date|Reports the correct actual closing date for each deal.
+1-15|Deal attribution|Associates the dates with the same transaction and distinguishes separate deals.
+[194 17]
+1-16|Deal coverage|Identifies all qualifying deals containing a most-favored-nation provision within the requested search.
+1-16|Provision scope|Recognizes qualifying provisions by their operative effect and avoids incidental references.
+1-16|Matter attribution|Identifies distinct deals at matter level across the relevant practice records.
+[202 22]
+1-21|Matter coverage|Identifies every matter in which the firm was adverse to a government entity.
+1-21|Party relationship|Distinguishes governmental adversity from other government involvement in a matter.
+1-21|Matter attribution|Identifies each distinct engagement and correctly associates the adverse relationship with it.
+[210 15]
+1,3,5,7,9,11|Client ranking|Identifies the clients in the requested top group when ranked by number of matters.
+2,4,6,8,10,12|Client counts|Gives the correct number of distinct matters for each client included.
+13|Highest rank|Correctly handles any clients sharing the highest matter count.
+14|Cutoff handling|Explains and consistently handles any ties at the requested cutoff, retaining all clients tied there.
+[217 11]
+1-5|Transaction coverage|Identifies the relevant deals with an environmental indemnity or a Phase II assessment condition.
+1-5|Provision type|Correctly applies the alternative grounds and associates the qualifying provision with the right transaction.
+6-10|Document identification|Names or clearly describes the supporting agreement or relevant document for each transaction.
+6-10|Operative language|The evidence identifies what was negotiated for the relevant indemnity or assessment condition.
+[230 15]
+1-7|Matter coverage|Identifies the Real Estate matters with an assignment-consent requirement on the underlying deal.
+1-7|Subject of consent|Distinguishes consent governing the lease, purchase agreement or property interest from unrelated restrictions.
+8-14|Executed documents|Names or clearly describes a qualifying executed document for each relevant matter.
+8-14|Provision support|Connects the operative assignment-consent requirement to the appropriate document and matter.
+[249 20]
+1-6|Matter coverage|Identifies the White Collar & Investigations matters involving both a litigation hold and government cooperation.
+7,10,12,14,16,18|Hold evidence|Identifies a qualifying preservation or litigation hold record for each applicable matter.
+8,9,11,13,15,17,19|Cooperation evidence|Identifies the records supporting cooperation with each relevant government authority, where applicable.
+7-19|Document attribution|Names or clearly describes the sources and connects both types of evidence to the same matter.
