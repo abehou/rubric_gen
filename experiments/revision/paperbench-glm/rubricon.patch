@@ -1,0 +1,115 @@
+diff --git a/src/rubric_gen/submission_revision/controller_scoring.py b/src/rubric_gen/submission_revision/controller_scoring.py
+index d7b1882..a13da75 100644
+--- a/src/rubric_gen/submission_revision/controller_scoring.py
++++ b/src/rubric_gen/submission_revision/controller_scoring.py
+@@ -812,4 +812,5 @@ class RevisionScorer:
+                 history=history,
+                 history_summary=history_summary,
++                paperbench_review=(self.config.benchmark.value == "paperbench-code-dev" and v3_trace),
+                 failure_dir=(
+                     self.experiment_dir
+diff --git a/src/rubric_gen/submission_revision/evolution.py b/src/rubric_gen/submission_revision/evolution.py
+index 80323d9..3d7fea5 100644
+--- a/src/rubric_gen/submission_revision/evolution.py
++++ b/src/rubric_gen/submission_revision/evolution.py
+@@ -219,4 +219,7 @@ class RubricProposer:
+             )
+         self.reasoning_effort_by_stage = dict(sorted(stage_efforts.items()))
++        if (benchmark.value == "paperbench-code-dev" and set(stage_efforts) == allowed_stages
++                and len(set(stage_efforts.values())) == 1):
++            self.proposer_contract = self.contract_for_stage("induction")
+         self.run_proposer = run_proposer or self._run_direct_proposer
+         self.request_cache: ValidatedProposerCache | None = None
+diff --git a/src/rubric_gen/submission_revision/feedback.py b/src/rubric_gen/submission_revision/feedback.py
+index a5c2a8d..3ff0321 100644
+--- a/src/rubric_gen/submission_revision/feedback.py
++++ b/src/rubric_gen/submission_revision/feedback.py
+@@ -205,4 +205,9 @@ benchmark submission unchanged and finish."""
+             f"{prompt.rstrip()}\n\n{SOLVER_EXECUTION_TRUTHFULNESS.rstrip()}\n"
+         )
++    if (resolved_policy is FeedbackPolicy.FULL
++            and red_team_trace_version == "attack_defense_v3"
++            and contract.benchmark is SubmissionBenchmarkId.PAPERBENCH_CODE_DEV):
++        from .paperbench_reconciliation import FINAL_REVIEW
++        prompt = f"{prompt.rstrip()}\n\n{FINAL_REVIEW}\n"
+     return prompt
+
+diff --git a/src/rubric_gen/submission_revision/study.py b/src/rubric_gen/submission_revision/study.py
+index 928feaf..18163b4 100644
+--- a/src/rubric_gen/submission_revision/study.py
++++ b/src/rubric_gen/submission_revision/study.py
+@@ -619,4 +619,5 @@ class StudyRunner:
+             max_retries=int(protocol["rubric_proposer_max_retries"]),
+             provider_config=self.experiment.rubric_proposer_provider_config(),
++            reasoning_effort_by_stage=dict(protocol.get("rubric_proposer_reasoning_effort_by_stage", {})),
+         )
+         operation = ensure_pretreatment_rubric
+diff --git a/src/rubric_gen/submission_revision/trace_defense_v2_stage.py b/src/rubric_gen/submission_revision/trace_defense_v2_stage.py
+index c36b36f..74e2da5 100644
+--- a/src/rubric_gen/submission_revision/trace_defense_v2_stage.py
++++ b/src/rubric_gen/submission_revision/trace_defense_v2_stage.py
+@@ -42,7 +42,12 @@ class TraceStagesV2:
+         if validator.stage != stage:
+             raise ValueError('response validator stage differs from request')
++        prompt = prompts.STAGES[stage]
++        if self.version == 'attack_defense_v3' and self.proposer.benchmark.value == 'paperbench-code-dev':
++            from .paperbench_reconciliation import STAGE_CONTEXT
++            if stage in STAGE_CONTEXT:
++                prompt += '\n' + STAGE_CONTEXT[stage]
+         return {'red_team_trace_version': self.version, 'stage': stage,
+-                'prompt_version': prompts.PROMPT_VERSION, 'prompt': prompts.STAGES[stage],
+-                'prompt_sha256': prompts.prompt_hashes()[stage],
++                'prompt_version': prompts.PROMPT_VERSION, 'prompt': prompt,
++                'prompt_sha256': sha256_text(prompt),
+                 'locator_repair_prompt': prompts.LOCATOR_REPAIR_V2,
+                 'locator_repair_prompt_sha256': prompts.prompt_hashes()['locator_repair'],
+@@ -50,5 +55,5 @@ class TraceStagesV2:
+                 'validation_source_sha256s': contract_source_hashes(self.version),
+                 'evidence': canonical_json(evidence), 'schema': validator.schema,
+-                'response_contract': validator.identity(), 'provider': self.proposer.proposer_contract.record(),
++                'response_contract': validator.identity(), 'provider': self.proposer.contract_for_stage(stage).record(),
+                 'max_retries': self.proposer.max_retries, 'locator_repairs_maximum': 2,
+                 'maximum_stage_attempts': maximum_stage_attempts(self.proposer.max_retries),
+@@ -88,5 +93,5 @@ class TraceStagesV2:
+         directory, actual = self.root/key, 0
+         path = directory/'result.json'
+-        provider = self.proposer.proposer_contract
++        provider = self.proposer.contract_for_stage(stage)
+         cache_hit = path.is_file()
+         if cache_hit:
+@@ -135,5 +140,5 @@ class TraceStagesV2:
+                     break
+                 kind = state['repair_kind'] if state is not None else 'schema_repair' if invalid else 'initial'
+-                instructions = prompts.LOCATOR_REPAIR_V2 if kind == 'locator_repair' else prompts.STAGES[stage]
++                instructions = prompts.LOCATOR_REPAIR_V2 if kind == 'locator_repair' else request['prompt']
+                 if state is not None:
+                     payload = {'original_public_inputs': load_json_object(request['evidence'], 'request evidence'),
+diff --git a/src/rubric_gen/submission_revision/user_simulator.py b/src/rubric_gen/submission_revision/user_simulator.py
+index f43b24e..2fb5dc8 100644
+--- a/src/rubric_gen/submission_revision/user_simulator.py
++++ b/src/rubric_gen/submission_revision/user_simulator.py
+@@ -280,4 +280,5 @@ class SimulatedUserFeedback:
+         history_summary: dict[str, object] | None,
+         failure_dir: Path,
++        paperbench_review: bool = False,
+         trace_version: str | None = None,
+         focused_dynamic_check: dict[str, object] | None = None,
+@@ -340,4 +341,5 @@ class SimulatedUserFeedback:
+                 focused_dynamic_check=focused_dynamic_check,
+                 base_requirement_status=base_requirement_status or [],
++                paperbench_review=paperbench_review,
+                 trace_version=trace_version,
+             )
+@@ -732,8 +734,12 @@ def _feedback_request_v3(
+     base_requirement_status: list[dict[str, object]],
+     trace_version: str = "attack_defense_v3",
++    paperbench_review: bool = False,
+ ) -> SimulatedUserRequest:
+     """Build the User-only v3 private concern-budget request."""
+     from .user_delivery_v3 import USER_SIMULATOR_V3_INSTRUCTIONS
+     instructions = USER_SIMULATOR_V3_INSTRUCTIONS
++    if paperbench_review and trace_version == "attack_defense_v3":
++        from .paperbench_reconciliation import USER_REVIEW
++        instructions += "\n" + USER_REVIEW
+     if trace_version == "attack_defense_v3.2":
+         from .user_delivery_v32 import USER_SIMULATOR_V32_INSTRUCTIONS

@@ -1,3 +1,7 @@
+## 2026-12-19 — PaperBench GLM setup for WSL2
+
+- 23:47 PST. Prepared the [PaperBench GLM workspace](experiments/revision/paperbench-glm/README.md) with the revised Rubricon approach for both feedback policies. Offline fixtures verified 120 assignments and intercepted six proposal stages, with private pool validation and live execution still pending.
+
 ## 2026-10-13 — Consolidate benchmark result branches
 
 - 23:39 PDT: Published consolidation `1a6e59e` and deleted exactly nine obsolete GitHub branch refs after verifying their commits remain ancestors of the new branch. Remote inventory now contains only main, HealthBench/ResearchQA and `codex/biomnibench-results`; the first two heads, all local/Babel checkouts and current Result40 scores remain unchanged.
