@@ -274,11 +274,35 @@ class ClaudeAdapter(AgentAdapter):
         return environment
 
 
+def _zcode_prompt(command: list[str], runtime: Path) -> list[str]:
+    """Split long UTF-8 arguments for Linux and restore them inside the sandbox."""
+    if "--prompt" not in command:
+        return command
+    pos = command.index("--prompt")
+    text = command[pos + 1]
+    if len(os.fsencode(text)) < 128 * 1024:
+        return command
+    if command[pos - 1] != str(runtime / "bin/zcode"):
+        raise ValueError("Unexpected ZCode executable")
+    pieces = [text[i:i+30000] for i in range(0, len(text), 30000)]
+    n = len(pieces)
+    code = (f'process.argv.splice(3,{n},process.argv.slice(3,{n+3}).join(""));'
+            'require("node:module").runMain();')
+    return [*command[:pos-1], str(runtime / "node/bin/node"), "-e", code, "--",
+            str(runtime / "zcode.cjs"), "--prompt", *pieces, *command[pos+2:]]
+
+
 class ZCodeAdapter(AgentAdapter):
     """Official Z.ai ZCode Agent CLI in isolated, per-assignment homes."""
 
     name = "zcode"
     default_executable = "zcode"
+
+    def executable(self, config: AgentRunConfig) -> str:
+        runtime = os.environ.get("RUBRIC_GEN_ZCODE_RUNTIME_ROOT")
+        if runtime and not config.executable:
+            return str(Path(runtime).resolve() / "bin/zcode")
+        return super().executable(config)
 
     def install_hint(self) -> str:
         return "Build the official ZCode Agent CLI and provide its executable path."
@@ -353,35 +377,39 @@ class ZCodeAdapter(AgentAdapter):
                    "--disallowed-tools", "AskUserQuestion EnterPlanMode ExitPlanMode WebSearch WebFetch"]
         runtime_root = Path(os.environ.get("RUBRIC_GEN_ZCODE_RUNTIME_ROOT", "")).resolve()
         python_root = Path(os.environ.get("RUBRIC_GEN_PYTHON_ROOT", "")).resolve()
-        project_root = Path(os.environ.get("RUBRIC_GEN_PROJECT_ROOT", "")).resolve()
         executable = Path(command[0]).resolve()
         if not runtime_root.is_absolute() or runtime_root == Path("/") or not executable.is_relative_to(runtime_root):
             raise RuntimeError("ZCode must run from the isolated pinned runtime directory")
-        if not python_root.is_dir() or not (project_root / "src" / "rubric_gen").is_dir():
-            raise RuntimeError("ZCode task sandbox requires the pinned Python environment and source tree")
+        if not os.environ.get("RUBRIC_GEN_PYTHON_ROOT") or not (python_root / "bin/python").is_file():
+            raise RuntimeError("ZCode requires its isolated Python environment")
         state_home = self._state_root(paths) / self.name
         mapped_executable = runtime_root / executable.relative_to(runtime_root)
         python_mount = str(python_root)
-        source_mount = str(project_root / "src")
         runtime_target = str(runtime_root)
-        inner = [str(mapped_executable), *command[1:]]
+        inner = _zcode_prompt([str(mapped_executable), *command[1:]], runtime_root)
+        # WSL mounts host drives under /mnt. Expose only system tools and the
+        # selected runtimes. Never rebind the project containing private pools.
+        system = []
+        for entry in ("/usr", "/bin", "/lib", "/lib64", "/sbin", "/etc"):
+            if Path(entry).exists():
+                system.extend(["--ro-bind", entry, entry])
+        base = Path(sys.base_prefix).resolve()
+        if not base.is_relative_to("/usr") and not base.is_relative_to(python_root):
+            system.extend(["--ro-bind", str(base), str(base)])
         return [
-            "/usr/bin/bwrap", "--die-with-parent", "--new-session", "--ro-bind", "/", "/",
-            "--tmpfs", "/home", "--tmpfs", "/data", "--tmpfs", "/tmp",
+            "/usr/bin/bwrap", "--die-with-parent", "--new-session", *system,
+            "--tmpfs", "/tmp",
             "--dir", workspace_mount, "--bind", str(workspace), workspace_mount,
             "--dir", home_mount, "--bind", str(state_home), home_mount,
             "--dir", python_mount, "--ro-bind", python_mount, python_mount,
             "--dir", runtime_target, "--ro-bind", str(runtime_root), runtime_target,
-            # The future HOME source copy is outside the pinned executable
-            # runtime. Expose only its code, read-only, after /home is hidden.
-            "--dir", str(project_root), "--ro-bind", str(project_root), str(project_root),
             "--proc", "/proc", "--dev", "/dev", "--share-net", "--chdir", workspace_mount,
             "--setenv", "HOME", home_mount, "--setenv", "USERPROFILE", home_mount,
             "--setenv", "ZCODE_DATA_BASE_DIR", home_mount,
             "--setenv", "ZCODE_PERSONAL_PROVIDER_CONFIG_FILE", f"{home_mount}/provider_config.json",
             "--setenv", "TMPDIR", f"{workspace_mount}/.agent-tmp",
             "--setenv", "PATH", f"{runtime_root}/node/bin:{python_mount}/bin:/usr/local/bin:/usr/bin:/bin",
-            "--setenv", "PYTHONPATH", source_mount,
+            "--unsetenv", "PYTHONPATH",
             "--", *inner,
         ]
 

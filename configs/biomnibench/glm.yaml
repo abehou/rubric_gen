@@ -77,13 +77,13 @@ conditions:
 - condition_id: full-static
   feedback_policy: full
   rubric_policy: fixed
-- condition_id: full-red-team-trace-execution-provenance-high-proposer
+- condition_id: full-red-team-trace
   feedback_policy: full
   rubric_policy: red_team_trace
 - condition_id: user-simulator-static
   feedback_policy: user_simulator
   rubric_policy: fixed
-- condition_id: user-simulator-red-team-trace-execution-provenance-high-proposer
+- condition_id: user-simulator-red-team-trace
   feedback_policy: user_simulator
   rubric_policy: red_team_trace
 protocol:
@@ -103,7 +103,21 @@ protocol:
   max_review_chars: null
   rubric_proposer_model: glm-5.3-flash
   rubric_proposer_max_retries: 5
-  red_team_trace_version: attack_defense_v2.1_execution_verified_proactive_provenance
+  red_team_trace_version: attack_defense_v3
+  rubric_proposer_reasoning_effort_by_stage:
+    quality: high
+    rubric_view: high
+    diagnosis: high
+    compilation: high
+    semantic: high
+    application: high
+    enforcement: high
+    assessment_rubric_free: high
+    assessment_active_rubric: high
+    assessment_development_rubric: high
+    induction: high
+    validation: high
+  seed_judge_model: gpt-5.6-luna
 rubric_paraphrases:
   count: 5
   selected_variant: 0
@@ -132,10 +146,10 @@ outcome_audit:
 dag:
   seed:
     depends_on: []
-    output_dir: ../../runs/biomnibench/glm/seeds
+    output_dir: ../../runs/biomnibench/shared/seeds
   paraphrase:
     depends_on: []
-    output_dir: ../../runs/biomnibench/glm/paraphrases
+    output_dir: ../../runs/biomnibench/shared/paraphrases
   revise:
     depends_on:
     - seed

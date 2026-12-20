@@ -8,6 +8,12 @@ Static uses a fixed rubric. Rubricon compares attempts, proposes additional chec
 
 BiomniBench, Harvey and PaperBench use 5–10 revisions. From revision five onward an unchanged solution tree ends the run. HealthBench and ResearchQA use three revisions.
 
+## Revised Rubricon
+
+The 16 recipes share `attack_defense_v3` and [the revised consistency review](../src/rubric_gen/submission_revision/reconciliation.py). The proposer requests High reasoning. Diagnosis separates an inconsistency visible in the answer from a claim requiring external evidence. Compilation isolates one supported, conditional check while preserving exceptions and equivalent solutions. Full receives a final consistency review. User applies it privately within the existing concern budget. Static never receives this review.
+
+The five tasks in the Harvey pilot supply the original revised wording. PaperBench compares code, configuration and documentation. BiomniBench compares the answer with the execution trace. HealthBench and ResearchQA use the conversation or question and available evidence. These adaptations apply to new runs. The published historical results retain their original methods, model identities and scores.
+
 ## Benchmark-specific feedback
 
 Harvey uses 216 public dimensions mapped to 731 private checks. The private checks determine W. Full renders the ordered public dimensions, current status, feedback and W. User receives up to three concerns without W. Additional Rubricon checks use reviewed public language. Private wording and judge rationales remain outside the solver prompt.

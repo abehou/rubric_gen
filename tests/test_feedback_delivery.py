@@ -12,6 +12,7 @@ from collections import Counter
 from rubric_gen.artifacts.hashing import sha256_file
 from rubric_gen.benchmarks import get_submission_benchmark
 from rubric_gen.benchmarks.harvey import guided, public_updates
+from rubric_gen.benchmarks.harvey.reconciliation import FINAL_REVIEW
 from rubric_gen.submission_revision.controller_scoring import RevisionScorer
 from rubric_gen.submission_revision.feedback import FeedbackPolicy
 from rubric_gen.submission_revision.rubric_generation import (CompleteRubric,
@@ -116,6 +117,7 @@ def sample(key, exp, task, temp):
             def simulate(cfg,req):
                 calls['requests']+=1
                 if harvey:
+                    assert (FINAL_REVIEW in req.instructions) == trace
                     assert 'public_dimensions' in req.evidence
                     assert all(x not in req.evidence for x in (PRIVATE,'secret.docx','9876-98765','"score":','judge_reason','elicited_'))
                     assert ('Additional check 2' in req.evidence)==trace
@@ -133,12 +135,13 @@ def sample(key, exp, task, temp):
                 output=dict(decision='accept' if accept else 'revise',concerns=[] if accept else [concern])
                 return SimulatedUserGeneration(json.dumps(output),'openai',cfg.model,cfg.model,'offline-fixture',
                          dict(max_output_tokens=cfg.max_output_tokens))
-            def classify(item, dimensions, instruction):
+            def classify(item, dimensions, instruction, used, model):
+                assert model == exp.protocol["judge_model"]
                 assert harvey and trace
                 calls['classifications']+=1
                 return dict(choice=dict(dimension=labels[0][0],
                     relation='citation' if item==additions[0] else 'exhaustive',action='trace' if item==additions[0] else 'search'))
-            cfg=NS(benchmark=exp.benchmark,condition_id=cid,feedback_policy=condition['feedback_policy'],
+            cfg=NS(benchmark=exp.benchmark,judge_model=exp.protocol["judge_model"],condition_id=cid,feedback_policy=condition['feedback_policy'],
                    prompt_profile='base',red_team_trace_version=exp.protocol['red_team_trace_version'],
                    experiment_id=exp.experiment_id,assignment_id=task+'-'+cid)
             scorer=object.__new__(RevisionScorer)
@@ -164,6 +167,7 @@ def sample(key, exp, task, temp):
             if harvey:
                 assert all(x not in out.prompt for x in ('PRIVATE_CANARY','secret.docx','9876-98765','elicited_','judge_reason'))
                 if not user:
+                    assert (FINAL_REVIEW in out.prompt) == trace
                     d=out.payload['criteria']
                     assert [(k,v['requirement']) for k,v in d.items()][:len(labels)]==labels
                     assert len(d)==len(labels)+(2 if trace else 0)
@@ -186,9 +190,10 @@ def static_count(base):
 
 
 @pytest.mark.parametrize("key", ["harvey", "paperbench"])
-def test_feedback_projection_and_replay(key, tmp_path):
+@pytest.mark.parametrize("solver", ["luna", "glm"])
+def test_feedback_projection_and_replay(key, solver, tmp_path):
     configs = prepare_inputs(key, tmp_path)
-    study = load_experiment(configs / "luna.yaml")
+    study = load_experiment(configs / f"{solver}.yaml")
     for task in study.task_ids:
         counts = sample(key, study, task, tmp_path / "fixtures")
         for condition in study.payload["conditions"]:

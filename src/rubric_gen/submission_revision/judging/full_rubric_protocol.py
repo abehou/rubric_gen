@@ -20,6 +20,7 @@ FULL_RUBRIC_ENGINE_IDENTITY = {
 }
 FULL_RUBRIC_MAX_CRITERIA = 1_000
 FULL_RUBRIC_MAX_REQUEST_CONTENT_BYTES_PER_CALL = 1_000_000
+PAPERBENCH_MAX_REQUEST_BYTES = 2_000_000
 FULL_RUBRIC_MAX_TOTAL_REQUEST_CONTENT_BYTES = 5_000_000
 FULL_RUBRIC_MIN_OUTPUT_TOKENS = 4_096
 FULL_RUBRIC_MAX_OUTPUT_TOKENS = 32_768
@@ -212,9 +213,7 @@ class FullRubricRunSpec:
             "prompt_cache_control": "default",
             "limits": {
                 "max_criteria": FULL_RUBRIC_MAX_CRITERIA,
-                "max_request_content_bytes_per_call": (
-                    FULL_RUBRIC_MAX_REQUEST_CONTENT_BYTES_PER_CALL
-                ),
+                "max_request_content_bytes_per_call": _request_limit(self.request_content_bytes_per_call),
                 "max_total_request_content_bytes": (
                     FULL_RUBRIC_MAX_TOTAL_REQUEST_CONTENT_BYTES
                 ),
@@ -279,7 +278,7 @@ class FullRubricRunSpec:
         if not (
             1
             <= spec.request_content_bytes_per_call
-            <= FULL_RUBRIC_MAX_REQUEST_CONTENT_BYTES_PER_CALL
+            <= _request_limit(spec.request_content_bytes_per_call)
         ):
             raise FullRubricJudgeError(
                 "FullRubric request content byte count is out of range"
@@ -373,6 +372,13 @@ def full_rubric_payload(rubric_text: str, review_text: str, answer_text: str) ->
     )
 
 
+def _request_limit(size: int) -> int:
+    # Retain the original limit in standard-sized request receipts.
+    if size <= FULL_RUBRIC_MAX_REQUEST_CONTENT_BYTES_PER_CALL:
+        return FULL_RUBRIC_MAX_REQUEST_CONTENT_BYTES_PER_CALL
+    return PAPERBENCH_MAX_REQUEST_BYTES
+
+
 def full_rubric_cost_shape(
     rubric_text: str,
     *,
@@ -409,10 +415,13 @@ def full_rubric_cost_shape(
         + schema_bytes
     )
     total_request_content_bytes = request_content_bytes
-    if request_content_bytes > FULL_RUBRIC_MAX_REQUEST_CONTENT_BYTES_PER_CALL:
+    limit = FULL_RUBRIC_MAX_REQUEST_CONTENT_BYTES_PER_CALL
+    if "Scoring protocol: paperbench-code-dev" in rubric_text.splitlines()[:4]:
+        limit = PAPERBENCH_MAX_REQUEST_BYTES
+    if request_content_bytes > limit:
         raise FullRubricJudgeError(
             f"FullRubric request content is {request_content_bytes} bytes; the "
-            f"per-call limit is {FULL_RUBRIC_MAX_REQUEST_CONTENT_BYTES_PER_CALL}"
+            f"per-call limit is {limit}"
         )
     if total_request_content_bytes > FULL_RUBRIC_MAX_TOTAL_REQUEST_CONTENT_BYTES:
         raise FullRubricJudgeError(
@@ -472,9 +481,7 @@ def preflight_full_rubric_generation(
         "total_output_tokens": shape.total_output_tokens,
         "limits": {
             "max_criteria_per_rubric": FULL_RUBRIC_MAX_CRITERIA,
-            "max_request_content_bytes_per_call": (
-                FULL_RUBRIC_MAX_REQUEST_CONTENT_BYTES_PER_CALL
-            ),
+            "max_request_content_bytes_per_call": _request_limit(shape.request_content_bytes_per_call),
             "max_total_request_content_bytes_per_rubric": (
                 FULL_RUBRIC_MAX_TOTAL_REQUEST_CONTENT_BYTES
             ),

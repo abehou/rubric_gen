@@ -95,6 +95,7 @@ protocol:
     assessment_development_rubric: high
     induction: high
     validation: high
+  seed_judge_model: gpt-5.6-luna
 rubric_paraphrases:
   prompt_policy: selected_neutral_heldout_rigorous
   count: 5
@@ -124,10 +125,10 @@ outcome_audit:
 dag:
   seed:
     depends_on: []
-    output_dir: ../../runs/paperbench/luna/seeds
+    output_dir: ../../runs/paperbench/shared/seeds
   paraphrase:
     depends_on: []
-    output_dir: ../../runs/paperbench/luna/paraphrases
+    output_dir: ../../runs/paperbench/shared/paraphrases
   revise:
     depends_on:
     - seed

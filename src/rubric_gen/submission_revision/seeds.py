@@ -566,7 +566,7 @@ class SeedSetRunner:
             experiment_dir=experiment_dir,
             benchmark=self.experiment.benchmark,
             review=str(self.protocol["review"]),
-            judge_model=str(self.protocol["judge_model"]),
+            judge_model=str(self.protocol.get("seed_judge_model", self.protocol["judge_model"])),
             rubric_name=str(self.protocol["rubric_name"]),
             rubric_set=None,
             max_review_chars=self.protocol["max_review_chars"],  # type: ignore[arg-type]

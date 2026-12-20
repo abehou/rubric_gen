@@ -348,3 +348,15 @@ def test_engine_identity_is_single_judgment() -> None:
     assert _spec().as_json()["authoritative_score"] == (
         "single-judgment-signed-points"
     )
+
+
+def test_large_paperbench_evidence_retains_exact_request_bound():
+    paper = RUBRIC.replace("Score normalization", "Scoring protocol: paperbench-code-dev\nScore normalization")
+    args = dict(review_text="x" * 1_010_000, answer_text="", requested_model="glm-5.3-flash", seed=123)
+    spec = build_full_rubric_run_spec(rubric_text=paper, **args)
+    assert spec.as_json()["limits"]["max_request_content_bytes_per_call"] == 2_000_000
+    assert protocol.FullRubricRunSpec.from_json(spec.as_json()) == spec
+    with pytest.raises(protocol.FullRubricJudgeError, match="per-call limit"):
+        build_full_rubric_run_spec(rubric_text=RUBRIC, **args)
+    with pytest.raises(protocol.FullRubricJudgeError, match="per-call limit"):
+        build_full_rubric_run_spec(rubric_text=paper, **{**args, "review_text": "x" * 2_000_000})

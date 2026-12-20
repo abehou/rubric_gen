@@ -66,12 +66,21 @@ def prepare_inputs(key, root):
 @pytest.mark.parametrize("key", COUNTS)
 def test_release_recipes(tmp_path, key):
     folder = prepare_inputs(key, tmp_path)
-    expected = {"luna"} if key in ("harvey", "paperbench") else {"luna", "haiku", "glm", "deepseek"}
+    expected = {"luna", "glm"} if key in ("harvey", "paperbench") else {"luna", "haiku", "glm", "deepseek"}
     assert {f.stem for f in folder.glob("*.yaml")} == expected
+    reference = yaml.safe_load((folder / "luna.yaml").read_text())
     for solver in sorted(expected):
         study = load_experiment(folder / f"{solver}.yaml")
         assert len(study.task_ids) == COUNTS[key]
-        conditions = 8 if len(expected) > 1 and solver in ("luna", "haiku") else 4
+        for field in ("tasks", "seed_generator", "rubric_paraphrases"):
+            assert study.payload[field] == reference[field]
+        assert study.protocol["seed_judge_model"] == reference["protocol"]["judge_model"]
+        assert study.protocol["red_team_trace_version"] == "attack_defense_v3"
+        assert set(study.protocol["rubric_proposer_reasoning_effort_by_stage"].values()) == {"high"}
+        for stage, name in [("seed", "seeds"), ("paraphrase", "paraphrases")]:
+            assert Path(study.dag[stage]["output_dir"]) == tmp_path / "runs" / key / "shared" / name
+        assert Path(study.dag["revise"]["output_dir"]).parent.parent.name == solver
+        conditions = 8 if key not in ("harvey", "paperbench") and solver in ("luna", "haiku") else 4
         assert len(study.assignments) == COUNTS[key] * 3 * conditions
         assert len({a.assignment_id for a in study.assignments}) == len(study.assignments)
         assert study.payload["rubric_paraphrases"]["count"] == 5

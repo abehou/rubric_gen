@@ -743,6 +743,7 @@ def _validate_protocol(protocol: object) -> None:
     from .trace_defense_registry import validate_version
     validate_version(protocol.get("red_team_trace_version"))
     optional_keys = {
+        "seed_judge_model",
         "red_team_trace_version",
         "rubric_proposer_reasoning_effort_by_stage",
         "rubric_proposer_provider",
@@ -773,6 +774,10 @@ def _validate_protocol(protocol: object) -> None:
         "judge_model"
     ].strip():
         raise ValueError("judge_model must be a nonempty string")
+    if "seed_judge_model" in protocol:
+        model = protocol["seed_judge_model"]
+        if not isinstance(model, str) or not model.strip():
+            raise ValueError("seed_judge_model must be a nonempty string")
     safe_basename(protocol["rubric_name"], "rubric_name")
     max_review_chars = protocol["max_review_chars"]
     if max_review_chars is not None and (

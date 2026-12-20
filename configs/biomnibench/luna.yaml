@@ -113,7 +113,21 @@ protocol:
   rubric_name: rubric.txt
   rubric_proposer_max_retries: 5
   rubric_proposer_model: gpt-5.6-luna
-  red_team_trace_version: attack_defense_v2.1
+  red_team_trace_version: attack_defense_v3
+  rubric_proposer_reasoning_effort_by_stage:
+    quality: high
+    rubric_view: high
+    diagnosis: high
+    compilation: high
+    semantic: high
+    application: high
+    enforcement: high
+    assessment_rubric_free: high
+    assessment_active_rubric: high
+    assessment_development_rubric: high
+    induction: high
+    validation: high
+  seed_judge_model: gpt-5.6-luna
 rubric_paraphrases:
   count: 5
   development_variant: 1
@@ -147,7 +161,7 @@ dag:
     output_dir: ../../runs/biomnibench/luna/audits/{experiment_id}
   paraphrase:
     depends_on: []
-    output_dir: ../../runs/biomnibench/luna/paraphrases
+    output_dir: ../../runs/biomnibench/shared/paraphrases
   revise:
     depends_on:
     - seed
@@ -155,4 +169,4 @@ dag:
     output_dir: ../../runs/biomnibench/luna/study/{experiment_id}
   seed:
     depends_on: []
-    output_dir: ../../runs/biomnibench/luna/seeds
+    output_dir: ../../runs/biomnibench/shared/seeds

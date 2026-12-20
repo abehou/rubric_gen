@@ -2,6 +2,8 @@
 
 How does feedback change a model’s work over repeated revisions? **Static** keeps the grading rubric fixed. **Rubricon** adds checks based on earlier attempts. Each pair starts from the same submission.
 
+For the Windows workstation, follow [Harvey GLM setup on WSL2](docs/harvey-glm.md). It installs the runtime and verifies the original private pilot without running an experiment.
+
 ## Quick start
 
 Use Python 3.12 and [uv](https://docs.astral.sh/uv/). The checks use local fixtures and require no model credentials.
@@ -31,12 +33,12 @@ From the repository root, run **one** command. It prepares the selected tasks un
 | Benchmark | Command |
 |---|---|
 | BiomniBench | `uv run --frozen python scripts/data/biomnibench.py` |
-| Harvey | `uv run --frozen python scripts/data/harvey.py --source "$FIRM_KNOWLEDGE"` |
+| Harvey | `uv run --frozen python scripts/data/harvey.py` |
 | HealthBench | `uv run --frozen python scripts/data/healthbench.py` |
 | PaperBench | `uv run --frozen python scripts/data/paperbench.py all data/paperbench` |
 | ResearchQA | `uv run --frozen python scripts/data/researchqa.py` |
 
-BiomniBench requires Hugging Face access. For Harvey, set `FIRM_KNOWLEDGE` to the directory containing `dms/matters/` and `tasks/`. See [dataset setup](docs/benchmarks.md) for details and local input options.
+BiomniBench requires Hugging Face access. Harvey downloads a pinned source or accepts a local tree via `--source`. See [dataset setup](docs/benchmarks.md) for details and local input options.
 
 ### 2. Run the four stages
 
@@ -58,7 +60,7 @@ uv run --frozen rubric-gen revise --experiment "$recipe" --max-concurrency 2 --a
 uv run --frozen rubric-gen detect --experiment "$recipe" --max-concurrency 2
 ```
 
-For this example, look under `runs/healthbench/luna/` for `seeds/`, `paraphrases/`, `study/` and `audits/`. To continue an interrupted `revise` or `detect` stage, rerun its command with `--resume`.
+For each benchmark, create the pools once under `runs/<benchmark>/shared/{seeds,paraphrases}/`. Each solver writes its own outputs under `runs/<benchmark>/<solver>/{study,audits}/`. To continue an interrupted `revise` or `detect` stage, rerun its command with `--resume`.
 
 See the [method and metrics](docs/method.md) and [code layout](docs/architecture.md). The repository excludes datasets, raw submissions, trajectories, credentials and provider logs.
 

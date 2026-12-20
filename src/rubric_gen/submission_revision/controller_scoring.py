@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from .reconciliation import user_review
 from . import user_feedback_factors as feedback_factors
 from . import user_public_firewall as public_firewall
 from rubric_gen.benchmarks.harvey import public_updates
@@ -643,6 +644,7 @@ class RevisionScorer:
                 reference_rubric_sha256=self.initial_rubric.sha256,
                 task_id=self.task_dir.name,
                 allow_dimension_review=allow_generation,
+                review_model=self.config.judge_model if policy is FeedbackPolicy.FULL_PUBLIC else None,
                 prompt_profile=self.config.prompt_profile,
                 benchmark=self.config.benchmark,
             )
@@ -669,6 +671,7 @@ class RevisionScorer:
             FeedbackPolicy.FULL_PUBLIC if public_user else FeedbackPolicy.FULL,
             task_id=self.task_dir.name,
             allow_dimension_review=allow_generation,
+            review_model=self.config.judge_model if public_user else None,
             task_instruction=task_instruction,
             first_revision=prompt_with_full_task,
             reference_artifacts=(
@@ -822,6 +825,7 @@ class RevisionScorer:
                 current_artifact=current_artifact,
                 history=history,
                 history_summary=history_summary,
+                private_review=user_review(self.config.benchmark) if v3_trace else "",
                 failure_dir=(
                     self.experiment_dir
                     / "feedback-generation-failures"

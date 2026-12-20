@@ -1,0 +1,41 @@
+task_id,title,pilot
+009,Financings Containing Financial Maintenance Covenants,false
+011,Banking & Finance Matters with Adjusted-EBITDA Add-Backs,true
+016,Year-over-year share of financings with maintenance covenants,false
+021,Banking & Finance Matters Involving Secured Credit Facilities,true
+038,Capital Markets Offerings with Greenshoe / Over-Allotment Options,false
+039,Capital Markets Offerings with Delivered Comfort Letters,false
+041,Lead Underwriter Frequency Across Capital Markets Deals,true
+045,Capital Markets Debt-Repayment Use-of-Proceeds Precedents,false
+049,Capital Markets Use-of-Proceeds Mix,false
+052,Capital Markets Underwriting-Type Mix,false
+053,Capital Markets Deals with Rule 144A or Regulation S Tranches,false
+058,Fund Matters with GP Clawback Provisions,false
+062,Distribution-Waterfall Mix Across Funds,false
+063,Funds with Key-Person Provisions and GP Clawbacks,false
+075,IP Litigation Involving Willful Infringement or Enhanced Damages,false
+084,Outcome Mix Across Intellectual Property Matters,false
+087,Patent Cases Alleging Willful Infringement and Using Damages Experts,false
+100,Year-over-year use of clawback provisions,false
+109,Open Litigation Awaiting Resolution — Docket Review,false
+114,General Litigation Matters with Retained Damages Experts,false
+116,Litigation Matters Involving Privilege Disputes or Clawbacks,false
+119,Settlement Versus Judgment Outcomes Across Litigation Matters,false
+121,Settlement Amount Spread Across Litigation Matters,true
+123,State-Court Litigation Matters,false
+126,General Litigation Matters in Which Fee-Shifting Was Sought,false
+135,M&A Matters with Buyer-Side Reverse Termination Fees,false
+141,Frequency of Fraud Carve-Outs in M&A Deals,true
+142,Average Escrow Percentage by Acquisition Deal Size,false
+144,Year-over-Year R&W Insurance Uptake on M&A Deals,false
+152,M&A Deals Including an Earnout,false
+169,New York-Law Credit Facilities,false
+176,Full Matter List for Cascade Retail Holdings Inc.,false
+188,Average Deal Size by Practice Area,false
+190,Closed M&A Sign-to-Close Benchmark,false
+194,Retrieve MFN provisions across M&A and commercial transactions,false
+202,Conflict Check: Matters Adverse to Government Entities,false
+210,Top Five Clients by Matter Count,false
+217,Real Estate Deals with Environmental Indemnities or Phase II Conditions,false
+230,Real Estate Matters with Assignment-Consent Requirements,false
+249,White Collar Matters with Litigation Holds and Government Cooperation,false

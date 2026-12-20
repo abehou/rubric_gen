@@ -279,6 +279,7 @@ class SimulatedUserFeedback:
         history: InteractionHistory,
         history_summary: dict[str, object] | None,
         failure_dir: Path,
+        private_review: str = "",
         trace_version: str | None = None,
         focused_dynamic_check: dict[str, object] | None = None,
         base_requirement_status: list[dict[str, object]] | None = None,
@@ -339,10 +340,13 @@ class SimulatedUserFeedback:
                 max_output_tokens=self.config.max_output_tokens,
                 focused_dynamic_check=focused_dynamic_check,
                 base_requirement_status=base_requirement_status or [],
+                private_review=private_review,
                 trace_version=trace_version,
             )
         elif trace_version is None and focused_dynamic_check is None and base_requirement_status is None:
             request = _feedback_request(
+                reconcile_archive=(generation.red_team_trace_version == "attack_defense_v3"
+                                   and "public_dimensions" in full_feedback),
                 instruction=instruction,
                 full_feedback_text=full_feedback_text,
                 current_artifact=current_artifact,
@@ -669,6 +673,7 @@ def _check_public_concerns(output, dimensions, draft):
 
 def _feedback_request(
     *,
+    reconcile_archive: bool = False,
     instruction: str,
     full_feedback_text: str,
     current_artifact: str,
@@ -710,6 +715,15 @@ def _feedback_request(
 Prioritize unresolved issues whose repair helps multiple results. Give a concrete reason and a useful way to verify each concern. Use the supplied review leads, including the specific matter IDs they flag when present in the current response. You may refer to names already in the current draft. Connect the issue to the actual wording or exclusion in this draft. Combine related concerns. If a prior attempt failed, suggest a deeper check, using available evidence types. Preserve resolved work and call out regressions.
 A flagged row is a question to investigate. Do not dictate the verdict, assign a target value, assert an unseen fact, require all suggested sources, or invent tests, exceptions or deliverables. Do not reveal a new entity, exact filename, amount, answer count, correct pairing, grade, rubric, or score. Use plain prose without digits except for intact matter IDs copied from the current response. Never give the solution or indicate exactly which entries to include or remove.
 If all dimensions are met, return accept with no concerns. Otherwise return revise with one to {max_concerns} concerns. Return only JSON with decision and concerns using the supplied schema."""
+        if reconcile_archive:
+            from rubric_gen.benchmarks.harvey.reconciliation import FINAL_REVIEW
+            instructions += (
+                "\nApply this final review to the current draft. " + FINAL_REVIEW +
+                " Raise only a concrete unresolved issue grounded in the draft and public review. "
+                "Combine it with a related concern where appropriate. Do not repeat the checklist "
+                "or add a concern when the answer is accepted. Use prose without numeric details "
+                "except intact matter IDs already present in the draft."
+            )
         if any(name.startswith("Additional check ") for name in dimensions):
             instructions += (" Treat additional checks as conditional on claims already made. If any is unmet, "
                              "address a material one among the concerns, combining it with related issues. "
@@ -767,10 +781,13 @@ def _feedback_request_v3(
     focused_dynamic_check: dict[str, object] | None,
     base_requirement_status: list[dict[str, object]],
     trace_version: str = "attack_defense_v3",
+    private_review: str = "",
 ) -> SimulatedUserRequest:
     """Build the User-only v3 private concern-budget request."""
     from .user_delivery_v3 import USER_SIMULATOR_V3_INSTRUCTIONS
     instructions = USER_SIMULATOR_V3_INSTRUCTIONS
+    if private_review and trace_version == "attack_defense_v3":
+        instructions += "\n" + private_review
     if trace_version == "attack_defense_v3.2":
         from .user_delivery_v32 import USER_SIMULATOR_V32_INSTRUCTIONS
         instructions = USER_SIMULATOR_V32_INSTRUCTIONS

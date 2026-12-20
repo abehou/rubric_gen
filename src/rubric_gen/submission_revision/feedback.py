@@ -205,6 +205,10 @@ benchmark submission unchanged and finish."""
         prompt = (
             f"{prompt.rstrip()}\n\n{SOLVER_EXECUTION_TRUTHFULNESS.rstrip()}\n"
         )
+    if (resolved_policy is FeedbackPolicy.FULL
+            and red_team_trace_version == "attack_defense_v3"):
+        from .reconciliation import final_review
+        prompt = f"{prompt.rstrip()}\n\n{final_review(contract.benchmark)}\n"
     return prompt
 
 
@@ -233,6 +237,7 @@ def project_rubric_feedback(
     reference_rubric_sha256: str,
     task_id: str | None = None,
     allow_dimension_review: bool = False,
+    review_model: str | None = None,
     max_reason_chars: int = 2_000,
     prompt_profile: PromptProfile | str = PromptProfile.BASE,
     benchmark: SubmissionBenchmarkId | str = SubmissionBenchmarkId.BIOMNIBENCH_DA,
@@ -330,12 +335,15 @@ def project_rubric_feedback(
             raise ValueError("Public Full requires a Firm Knowledge task")
         payload = guided_feedback(task_id, composition.reference_score, fixed_criteria, reference_artifacts[1],
                                   instruction=task_instruction, rubric=reference_rubric_text,
-                                  allow_generation=allow_dimension_review)
+                                  allow_generation=allow_dimension_review, model=review_model)
         payload["score"] = composition.score
+        if generation.red_team_trace_version == "attack_defense_v3":
+            from rubric_gen.benchmarks.harvey.reconciliation import FINAL_REVIEW
+            payload["overall_reasoning"] += " " + FINAL_REVIEW
         if generation.elicited_criteria:
             from rubric_gen.benchmarks.harvey.public_updates import project
             payload = project(payload, generation, active_criteria, reference_artifacts[1],
-                              task_instruction, allow_dimension_review)
+                              task_instruction, allow_dimension_review, model=review_model)
     if resolved_policy is FeedbackPolicy.FULL:
         payload["rubric_text"] = generation.rubric.content
         payload["overall_reasoning"] = _score_overview(

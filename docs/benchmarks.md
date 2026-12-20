@@ -13,10 +13,10 @@ Use a Hugging Face login authorized for [BiomniBench-DA](https://huggingface.co/
 ## Harvey LAB Firm Knowledge
 
 ```sh
-uv run --frozen python scripts/data/harvey.py --source "$FIRM_KNOWLEDGE"
+uv run --frozen python scripts/data/harvey.py
 ```
 
-Set `FIRM_KNOWLEDGE` to an unpacked, authorized directory containing `dms/matters/` and `tasks/<id>/task.json`. Use a filesystem with hard links. The script copies the archive once, makes the copied documents read-only and links them into each task. Source files are unchanged. The public mapping uses the order of the private checks, including when original IDs have gaps.
+The [40 selected tasks](../configs/harvey/tasks.csv) use a [pinned upstream revision](https://github.com/harveyai/harvey-labs/tree/1f5ec53c71016e34ce1cefac3eea570dbc932293/tasks/firm-knowledge). For [private pilot reuse on WSL2](harvey-glm.md), pass `--pilot-archive`. To avoid downloading the corpus, pass `--source` with an unpacked directory containing `dms/matters/` and `tasks/<id>/task.json`. Use a filesystem with hard links. The script copies the archive once, makes the copied documents read-only and links them into each task. Source files are unchanged. The public mapping uses the order of the private checks, including when original IDs have gaps.
 
 ## HealthBench Hard
 

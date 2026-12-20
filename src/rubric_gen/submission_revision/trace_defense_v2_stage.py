@@ -41,9 +41,15 @@ class TraceStagesV2:
     def request(self, stage, evidence, validator):
         if validator.stage != stage:
             raise ValueError('response validator stage differs from request')
+        prompt = prompts.STAGES[stage]
+        if self.version == "attack_defense_v3":
+            from .reconciliation import stage_context
+            extra = stage_context(self.proposer.benchmark, stage)
+            if extra:
+                prompt += "\n" + extra
         return {'red_team_trace_version': self.version, 'stage': stage,
-                'prompt_version': prompts.PROMPT_VERSION, 'prompt': prompts.STAGES[stage],
-                'prompt_sha256': prompts.prompt_hashes()[stage],
+                'prompt_version': prompts.PROMPT_VERSION, 'prompt': prompt,
+                'prompt_sha256': sha256_text(prompt),
                 'locator_repair_prompt': prompts.LOCATOR_REPAIR_V2,
                 'locator_repair_prompt_sha256': prompts.prompt_hashes()['locator_repair'],
                 'stage_contract_version': STAGE_CONTRACT_VERSION,
@@ -134,7 +140,7 @@ class TraceStagesV2:
                                'source_binding_status': 'not_valid', 'validation_errors': last_errors}
                     break
                 kind = state['repair_kind'] if state is not None else 'schema_repair' if invalid else 'initial'
-                instructions = prompts.LOCATOR_REPAIR_V2 if kind == 'locator_repair' else prompts.STAGES[stage]
+                instructions = prompts.LOCATOR_REPAIR_V2 if kind == 'locator_repair' else request['prompt']
                 if state is not None:
                     payload = {'original_public_inputs': load_json_object(request['evidence'], 'request evidence'),
                                'previous_response': state['previous_response'], 'validation_errors': last_errors,
