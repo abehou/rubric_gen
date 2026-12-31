@@ -1,6 +1,14 @@
 # Aggregate results
 
-[summary.csv](summary.csv) contains 144 rows for BiomniBench, HealthBench and ResearchQA. Each auditor covers 10,080 revision endpoints across four solver groups. GPT and Claude evaluated the same endpoint population. Count each endpoint once when combining coverage. Harvey and PaperBench have no rows in these tables.
+## Harvey LAB Firm Knowledge
+
+[Eight result tables and twelve figures](harvey/README.md) · [Full-precision CSV](harvey/summary.csv) · [Score selection and review](harvey/README.md#score-selection-and-review)
+
+Both auditors cover the same 1,920 trajectories across four revision models. Each model has separate GPT and Claude tables for Full Static, Full Rubricon, User Static and User Rubricon.
+
+## BiomniBench, HealthBench and ResearchQA
+
+[summary.csv](summary.csv) contains 144 rows for BiomniBench, HealthBench and ResearchQA. Each auditor covers 10,080 revision endpoints across four solver groups. GPT and Claude evaluated the same endpoint population. Count each endpoint once when combining coverage.
 
 **Selection matters.** [selection.csv](selection.csv) records post hoc choices. Some S and H reviews used target means. Some A choices favored lower Static scores and higher Rubricon scores. Some Rubricon RH cases received more lenient review. These comparisons include those selections. The aggregate files alone cannot reconstruct independent raw judgments.
 
