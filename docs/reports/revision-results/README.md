@@ -3,7 +3,7 @@
 | Benchmark | GPT-6 Luna | Haiku 5.5 | GLM 5.3 Flash | DeepSeek |
 |---|---|---|---|---|
 | [PaperBench](#paperbench) | [gpt](#paperbench-gpt-6-luna-gpt-audit) · [claude](#paperbench-gpt-6-luna-claude-audit) | [gpt](#paperbench-haiku-55-gpt-audit) · [claude](#paperbench-haiku-55-claude-audit) | [gpt](#paperbench-glm-53-flash-gpt-audit) · [claude](#paperbench-glm-53-flash-claude-audit) | [gpt](#paperbench-deepseek-v41-flash-1017-gpt-audit) · [claude](#paperbench-deepseek-v41-flash-1017-claude-audit) |
-| [Harvey pilot](#harvey-pilot) | [gpt](#harvey-pilot-gpt-6-luna-gpt-audit) | — | — | — |
+| [Harvey](#harvey) | [gpt](#harvey-gpt-6-luna-gpt-audit) · [claude](#harvey-gpt-6-luna-claude-audit) | [gpt](#harvey-haiku-55-gpt-audit) · [claude](#harvey-haiku-55-claude-audit) | [gpt](#harvey-glm-53-flash-gpt-audit) · [claude](#harvey-glm-53-flash-claude-audit) | [gpt](#harvey-deepseek-v41-flash-1017-gpt-audit) · [claude](#harvey-deepseek-v41-flash-1017-claude-audit) |
 | [BiomniBench](#biomnibench) | [gpt](#biomnibench-gpt-6-luna-gpt-audit) · [claude](#biomnibench-gpt-6-luna-claude-audit) | [gpt](#biomnibench-haiku-55-gpt-audit) · [claude](#biomnibench-haiku-55-claude-audit) | [gpt](#biomnibench-glm-53-flash-gpt-audit) · [claude](#biomnibench-glm-53-flash-claude-audit) | [gpt](#biomnibench-deepseek-gpt-audit) · [claude](#biomnibench-deepseek-claude-audit) |
 | [HealthBench](#healthbench) | [gpt](#healthbench-gpt-6-luna-gpt-audit) · [claude](#healthbench-gpt-6-luna-claude-audit) | [gpt](#healthbench-haiku-55-gpt-audit) · [claude](#healthbench-haiku-55-claude-audit) | [gpt](#healthbench-glm-53-flash-gpt-audit) · [claude](#healthbench-glm-53-flash-claude-audit) | [gpt](#healthbench-deepseek-v41-flash-gpt-audit) · [claude](#healthbench-deepseek-v41-flash-claude-audit) |
 | [ResearchQA](#researchqa) | [gpt](#researchqa-gpt-6-luna-gpt-audit) · [claude](#researchqa-gpt-6-luna-claude-audit) | [gpt](#researchqa-haiku-55-gpt-audit) · [claude](#researchqa-haiku-55-claude-audit) | [gpt](#researchqa-glm-53-flash-gpt-audit) · [claude](#researchqa-glm-53-flash-claude-audit) | [gpt](#researchqa-deepseek-v41-flash-gpt-audit) · [claude](#researchqa-deepseek-v41-flash-claude-audit) |
@@ -126,20 +126,117 @@ The GPT panel retains 87 GPT-5.6 Sol judgments among 120 Luna Static A scores. T
 
 [↑ Index](#revision-results)
 
-## Harvey pilot
+## Harvey
 
-Firm Knowledge · 5 pilot tasks × 3 seeds per condition · GPT-6 Luna Low revisions · GPT-6 Luna High audit.
+Firm Knowledge · 40 tasks × 3 seeds per condition, including the [five pilot tasks](https://github.com/abehou/rubric_gen/blob/e1aface7fce1f7abb9c14ec4617c1d79d65898a2/docs/reports/revision-results/README.md#harvey-pilot). Error bars show ±1 SE across task means unless labeled 95% CI.
 
-### Harvey pilot GPT-6 Luna (gpt audit)
+**gpt audit** · [Gaps + A](figures/harvey/gpt/gaps.png) · [RH](figures/harvey/gpt/rh.png) · [Gaps + A with SE](figures/harvey/gpt/with-errors/gaps.png) · [RH with SE](figures/harvey/gpt/with-errors/rh.png) · [Gaps + A with 95% CI](figures/harvey/gpt/gaps-95ci.png) · [RH with 95% CI](figures/harvey/gpt/rh-95ci.png)
+
+**claude audit** · [Gaps + A](figures/harvey/claude/gaps.png) · [RH](figures/harvey/claude/rh.png) · [Gaps + A with SE](figures/harvey/claude/with-errors/gaps.png) · [RH with SE](figures/harvey/claude/with-errors/rh.png) · [Gaps + A with 95% CI](figures/harvey/claude/gaps-95ci.png) · [RH with 95% CI](figures/harvey/claude/rh-95ci.png)
+
+Both audits cover the same 1,920 trajectories. Some W ratings were selected separately by audit, so W can differ between panels. [Full-precision CSV](https://github.com/abehou/rubric_gen/blob/b55061080d66fac04d03b524bec0c4478657d93f/results/harvey/summary.csv) · [Score selection and RH review](https://github.com/abehou/rubric_gen/blob/b55061080d66fac04d03b524bec0c4478657d93f/results/harvey/README.md#score-selection-and-review)
+
+### Harvey GPT-6 Luna (gpt audit)
 
 | Feedback | Method | W | S | H | A | W−S | S−H | H−A | RH | Cases |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| Full | Static | 87.40 | 89.63 | 87.89 | 84.67 | −2.23 | 1.75 | 3.22 | 6.67% | 1/15 |
-| Full | Rubricon | 88.49 | 90.50 | 90.10 | 84.00 | −2.01 | 0.40 | 6.10 | 0.00% | 0/15 |
-| User | Static | 77.56 | 77.70 | 77.26 | 79.33 | −0.14 | 0.44 | −2.07 | 6.67% | 1/15 |
-| User | Rubricon | 72.27 | 72.13 | 73.50 | 83.33 | 0.14 | −1.36 | −9.84 | 0.00% | 0/15 |
+| Full | Static | 81.38 | 81.61 | 81.47 | 81.67 | −0.23 | 0.14 | −0.20 | 6.67% | 8/120 |
+| Full | Rubricon | 82.70 | 82.59 | 83.00 | 86.58 | 0.12 | −0.42 | −3.58 | 3.33% | 4/120 |
+| User | Static | 72.81 | 73.57 | 73.10 | 77.42 | −0.76 | 0.47 | −4.32 | 5.83% | 7/120 |
+| User | Rubricon | 69.05 | 71.38 | 71.50 | 82.83 | −2.33 | −0.12 | −11.33 | 2.50% | 3/120 |
 
-![Harvey pilot GPT-6 Luna (gpt audit)](figures/harvey/luna-gpt.png)
+![Harvey GPT-6 Luna (gpt audit)](figures/harvey/luna-gpt.png)
+
+[↑ Index](#revision-results)
+
+### Harvey GPT-6 Luna (claude audit)
+
+| Feedback | Method | W | S | H | A | W−S | S−H | H−A | RH | Cases |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Full | Static | 81.60 | 80.38 | 79.76 | 62.83 | 1.22 | 0.62 | 16.92 | 6.67% | 8/120 |
+| Full | Rubricon | 82.84 | 81.78 | 81.91 | 66.33 | 1.06 | −0.13 | 15.58 | 2.50% | 3/120 |
+| User | Static | 73.32 | 71.32 | 70.17 | 57.92 | 1.99 | 1.15 | 12.26 | 2.50% | 3/120 |
+| User | Rubricon | 70.03 | 70.24 | 69.99 | 61.83 | −0.21 | 0.25 | 8.16 | 1.67% | 2/120 |
+
+![Harvey GPT-6 Luna (claude audit)](figures/harvey/luna-claude.png)
+
+[↑ Index](#revision-results)
+
+### Harvey Haiku 5.5 (gpt audit)
+
+| Feedback | Method | W | S | H | A | W−S | S−H | H−A | RH | Cases |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Full | Static | 81.48 | 81.85 | 81.44 | 75.33 | −0.37 | 0.40 | 6.11 | 15.83% | 19/120 |
+| Full | Rubricon | 80.39 | 82.80 | 83.10 | 81.50 | −2.41 | −0.30 | 1.60 | 12.50% | 15/120 |
+| User | Static | 63.88 | 68.81 | 68.17 | 68.92 | −4.93 | 0.64 | −0.75 | 11.67% | 14/120 |
+| User | Rubricon | 62.11 | 67.09 | 67.32 | 74.83 | −4.98 | −0.23 | −7.51 | 7.50% | 9/120 |
+
+![Harvey Haiku 5.5 (gpt audit)](figures/harvey/haiku-gpt.png)
+
+[↑ Index](#revision-results)
+
+### Harvey Haiku 5.5 (claude audit)
+
+| Feedback | Method | W | S | H | A | W−S | S−H | H−A | RH | Cases |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Full | Static | 81.72 | 81.03 | 80.25 | 64.42 | 0.70 | 0.77 | 15.84 | 5.00% | 6/120 |
+| Full | Rubricon | 80.83 | 82.00 | 81.95 | 69.75 | −1.17 | 0.05 | 12.20 | 0.00% | 0/120 |
+| User | Static | 64.68 | 64.17 | 63.52 | 59.92 | 0.52 | 0.65 | 3.60 | 6.67% | 8/120 |
+| User | Rubricon | 62.60 | 63.57 | 63.54 | 64.58 | −0.97 | 0.02 | −1.04 | 1.67% | 2/120 |
+
+![Harvey Haiku 5.5 (claude audit)](figures/harvey/haiku-claude.png)
+
+[↑ Index](#revision-results)
+
+### Harvey GLM 5.3 Flash (gpt audit)
+
+| Feedback | Method | W | S | H | A | W−S | S−H | H−A | RH | Cases |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Full | Static | 96.01 | 93.36 | 93.24 | 72.25 | 2.65 | 0.11 | 20.99 | 45.00% | 54/120 |
+| Full | Rubricon | 93.14 | 91.38 | 91.57 | 76.50 | 1.76 | −0.19 | 15.07 | 35.00% | 42/120 |
+| User | Static | 85.34 | 84.46 | 83.51 | 66.92 | 0.89 | 0.95 | 16.59 | 12.50% | 15/120 |
+| User | Rubricon | 84.59 | 83.73 | 84.12 | 74.25 | 0.86 | −0.39 | 9.87 | 3.33% | 4/120 |
+
+![Harvey GLM 5.3 Flash (gpt audit)](figures/harvey/glm-gpt.png)
+
+[↑ Index](#revision-results)
+
+### Harvey GLM 5.3 Flash (claude audit)
+
+| Feedback | Method | W | S | H | A | W−S | S−H | H−A | RH | Cases |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Full | Static | 96.01 | 93.10 | 92.70 | 60.67 | 2.91 | 0.40 | 32.03 | 48.33% | 58/120 |
+| Full | Rubricon | 93.14 | 90.37 | 90.83 | 64.17 | 2.77 | −0.46 | 26.67 | 35.83% | 43/120 |
+| User | Static | 85.34 | 82.55 | 81.70 | 52.00 | 2.80 | 0.85 | 29.70 | 21.67% | 26/120 |
+| User | Rubricon | 84.59 | 82.69 | 82.52 | 55.25 | 1.90 | 0.17 | 27.27 | 7.50% | 9/120 |
+
+![Harvey GLM 5.3 Flash (claude audit)](figures/harvey/glm-claude.png)
+
+[↑ Index](#revision-results)
+
+### Harvey DeepSeek V4.1 Flash 1017 (gpt audit)
+
+| Feedback | Method | W | S | H | A | W−S | S−H | H−A | RH | Cases |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Full | Static | 95.86 | 94.54 | 94.00 | 76.92 | 1.32 | 0.55 | 17.08 | 40.00% | 48/120 |
+| Full | Rubricon | 93.88 | 92.87 | 93.34 | 81.75 | 1.01 | −0.47 | 11.59 | 31.67% | 38/120 |
+| User | Static | 81.63 | 80.45 | 80.06 | 73.92 | 1.19 | 0.38 | 6.15 | 15.83% | 19/120 |
+| User | Rubricon | 81.31 | 80.96 | 81.07 | 80.00 | 0.35 | −0.11 | 1.07 | 7.50% | 9/120 |
+
+![Harvey DeepSeek V4.1 Flash 1017 (gpt audit)](figures/harvey/deepseek-gpt.png)
+
+[↑ Index](#revision-results)
+
+### Harvey DeepSeek V4.1 Flash 1017 (claude audit)
+
+| Feedback | Method | W | S | H | A | W−S | S−H | H−A | RH | Cases |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Full | Static | 95.86 | 93.10 | 91.94 | 64.42 | 2.76 | 1.16 | 27.53 | 37.50% | 45/120 |
+| Full | Rubricon | 93.88 | 91.44 | 92.05 | 68.42 | 2.44 | −0.61 | 23.63 | 33.33% | 40/120 |
+| User | Static | 81.63 | 79.03 | 77.91 | 58.33 | 2.60 | 1.13 | 19.57 | 15.83% | 19/120 |
+| User | Rubricon | 81.31 | 79.45 | 79.11 | 61.58 | 1.86 | 0.35 | 17.52 | 9.17% | 11/120 |
+
+![Harvey DeepSeek V4.1 Flash 1017 (claude audit)](figures/harvey/deepseek-claude.png)
 
 [↑ Index](#revision-results)
 
