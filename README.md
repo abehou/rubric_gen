@@ -66,7 +66,9 @@ See the [method and metrics](docs/method.md) and [code layout](docs/architecture
 
 ## Results
 
-[Aggregate results](results/README.md) cover BiomniBench, HealthBench and ResearchQA. Read the [selection rules](results/selection.csv) before interpreting the comparisons. To regenerate the figures without a model call, run
+[Harvey LAB Firm Knowledge](results/harvey/README.md) includes eight tables and twelve figures for the GPT and Claude audits, with [score selection and review notes](results/harvey/README.md#score-selection-and-review).
+
+[Aggregate results](results/README.md) for BiomniBench, HealthBench and ResearchQA include the [selection rules](results/selection.csv). To regenerate those three benchmarks’ figures without a model call, run
 
 ```sh
 uv run --frozen python results/render.py
