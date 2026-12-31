@@ -1,6 +1,6 @@
 # Revision results across three benchmarks
 
-[Scores and counts](summary.csv) · [32 figures](all-figures.pdf) · [Plot files](figures) · [Plotting code](render.py)
+[All five benchmarks](https://github.com/abehou/rubric_gen/blob/codex/biomnibench-results/docs/reports/revision-results/README.md) · [Scores and counts](summary.csv) · [32 figures](all-figures.pdf) · [Plot files](figures) · [Plotting code](render.py)
 
 | Revision model | HealthBench | ResearchQA | BiomniBench | RH across benchmarks |
 |---|---|---|---|---|
